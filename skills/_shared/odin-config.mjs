@@ -618,7 +618,13 @@ const runOf = (section) => {
 // (hooks/offer-night.mjs); null, no offer, when left out.
 // `night.max_trials`: how many slices a night builds beyond what the developer approved,
 // one on the other (src/run-trial.ts); 0 builds none.
-const NIGHT_DEFAULTS = { offer_from: null, max_trials: 3 };
+// `night.stop_at_week_percent`: from which share of Claude's weekly usage on a night starts
+// nothing new (src/run-week-file.ts); null, none, when left out.
+const NIGHT_DEFAULTS = {
+	offer_from: null,
+	max_trials: 3,
+	stop_at_week_percent: null,
+};
 export const NIGHT_KEYS = Object.keys(NIGHT_DEFAULTS);
 const NIGHT_EXAMPLE = ` — example: ${JSON.stringify({ offer_from: "23:00", max_trials: 3 })}`;
 const MOST_TRIALS = 9;
@@ -631,6 +637,7 @@ const NIGHT_FIELDS = [
 			`must be a time from 00:00 to 23:59, got ${JSON.stringify(value)}`,
 	],
 	wholeNumber("max_trials", 0, MOST_TRIALS),
+	wholeNumber("stop_at_week_percent", 1, 100),
 ];
 
 /** The checked `night` section, each key left out at its default. */

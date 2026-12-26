@@ -20,7 +20,7 @@
 // session makes the change, and then they are asked whether what changed is what they
 // wanted (changedSince). No commit settles it.
 //
-// Importable: nightNotes, waitingChoices, choiceStop, changedSince, askFor, choiceAt,
+// Importable: nightLead, nightNotes, waitingChoices, choiceStop, changedSince, askFor, choiceAt,
 // fileOfChoice, ruleChoice, NightAsk.
 
 import { createHash } from "node:crypto";
@@ -31,6 +31,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { type Choice, KINDS, readChoices, ruleOn } from "./night-choices.ts";
 import { nightWork } from "./night-commits.ts";
 import { normativeOf } from "./packet-writeset.ts";
+import { sliceSays } from "./slice-says.ts";
 import {
 	type FeatureView,
 	isTrial,
@@ -201,6 +202,26 @@ const workText = (ask: NightAsk, all: readonly Choice[]): readonly string[] => {
 		: [
 				`${lead} These commits of the night belong to no slice and to no recorded choice, so look at them: ${unexplained.join("; ")}.`,
 			];
+};
+
+/** What the question of the morning begins with: what the one slice it is about does and how
+    to try it, and that a later trial is in the app they would open, while `branch` is
+    checked out. Null when it is about several slices. */
+export const nightLead = (ask: NightAsk, branch: string): string | null => {
+	const { root, home, feature } = ask;
+	const [slice, ...more] = ask.slices;
+	if (slice === undefined || more.length > 0) return null;
+	const says = sliceSays(
+		slice.id,
+		readFileSync(join(home, slice.file), "utf-8"),
+	);
+	const { slices } = feature;
+	const top = slices.findIndex((one) => one.build_branch === branch);
+	const later = slices.slice(slices.indexOf(slice) + 1, top + 1);
+	const own = slice.build_branch;
+	if (!later.some(isTrial) || own === undefined) return says;
+	const ids = later.map(({ id }) => id).join(" and ");
+	return `${says} The app in ${root} now holds the night's work on ${ids} too, since ${branch} is checked out there: git switch ${own} shows ${slice.id} alone.`;
 };
 
 /** What the question must tell of the night: what is a trial, then one text for each

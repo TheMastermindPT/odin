@@ -14,6 +14,7 @@ describe("parseOdinConfig night", () => {
 			expect(parseOdinConfig(text).night).toEqual({
 				offer_from: null,
 				max_trials: 3,
+				stop_at_week_percent: null,
 			});
 		for (const offer_from of ["23:00", "00:00", "7:05"])
 			expect(parseOdinConfig(withNight({ offer_from })).night).toMatchObject({
@@ -23,10 +24,16 @@ describe("parseOdinConfig night", () => {
 
 	it("builds up to three trials when left out, else from none to nine", () => {
 		for (const max_trials of [0, 1, 9])
-			expect(parseOdinConfig(withNight({ max_trials })).night).toEqual({
-				offer_from: null,
+			expect(parseOdinConfig(withNight({ max_trials })).night).toMatchObject({
 				max_trials,
 			});
+	});
+
+	it("stops at a share of the week only when that is set, from 1 to 100", () => {
+		for (const stop_at_week_percent of [1, 80, 100])
+			expect(
+				parseOdinConfig(withNight({ stop_at_week_percent })).night,
+			).toMatchObject({ stop_at_week_percent });
 	});
 
 	it.each([
@@ -37,6 +44,10 @@ describe("parseOdinConfig night", () => {
 		...[-1, 10, 1.5, "3", null].map((value) => [
 			withNight({ max_trials: value }),
 			`night.max_trials must be a whole number from 0 to 9, got ${JSON.stringify(value)}`,
+		]),
+		...[0, 101, 0.8, null].map((value) => [
+			withNight({ stop_at_week_percent: value }),
+			`night.stop_at_week_percent must be a whole number from 1 to 100, got ${JSON.stringify(value)}`,
 		]),
 		[withNight([]), "night must be an object"],
 		[withNight({ from: "23:00" }), 'night: unknown key "from"'],

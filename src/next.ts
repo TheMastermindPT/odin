@@ -34,7 +34,12 @@ import type { Call, Where } from "./next-parts.ts";
 import { readNext } from "./next-read.ts";
 import { nextOf } from "./next-scope.ts";
 import { type Step, step as stepOf, Unsure } from "./next-state.ts";
-import { nightNotes, waitingChoices } from "./night-notes.ts";
+import {
+	type NightAsk,
+	nightLead,
+	nightNotes,
+	waitingChoices,
+} from "./night-notes.ts";
 import {
 	type FeatureView,
 	type SliceView,
@@ -95,6 +100,8 @@ const DATA_SCHEMA = schema.object(
 		...ALWAYS,
 		/** Only when a product choice of the night waits (night-notes.ts). */
 		night_choices: schema.object({ open: NUMBERS, turned: NUMBERS }),
+		/** Only after a night that worked on the feature: what the question begins with. */
+		night_lead: schema.string(),
 	},
 	Object.keys(ALWAYS),
 );
@@ -118,6 +125,8 @@ const parse = (args: readonly string[]): Call => {
 
 type Told = {
 	readonly notes: readonly string[];
+	/** What the slice does and how to try it. */
+	readonly night_lead?: string;
 	/** The numbers of the product choices that come before the developer's yes. */
 	readonly night_choices?: {
 		readonly open: readonly number[];
@@ -144,6 +153,14 @@ const slicesAsked = (
 		: slices.filter((slice) => stoodCommit(slice) === null);
 };
 
+/** The notes on `ask`, and what the question begins with while `branch` is checked out. By
+    day, with nothing of a night to tell, the question stays as it was. */
+const notesTold = (ask: NightAsk, branch: string): Told => {
+	const notes = nightNotes(ask);
+	const lead = notes.length === 0 ? null : nightLead(ask, branch);
+	return lead === null ? { notes } : { notes, night_lead: lead };
+};
+
 /** What the night chose for the slices that a person's step is about (night-notes.ts). */
 const nightTold = (
 	{ read, root, home, commonDir, commitOf, head }: ReturnType<typeof readNext>,
@@ -160,10 +177,11 @@ const nightTold = (
 	const about = { commonDir, root, home, feature, slices };
 	const ask = { ...about, tip: built ?? head };
 	const { open, turned } = waitingChoices(ask);
-	if (open.length + turned.length === 0) return { notes: nightNotes(ask) };
+	const told = notesTold(ask, read.repo.facts.branch);
+	if (open.length + turned.length === 0) return told;
 	const numbers = (choices: typeof open) => choices.map(({ n }) => n);
 	const night_choices = { open: numbers(open), turned: numbers(turned) };
-	return { notes: nightNotes(ask), night_choices };
+	return { ...told, night_choices };
 };
 
 /** `found`, or while a product choice of the night waits, the developer's word on that in

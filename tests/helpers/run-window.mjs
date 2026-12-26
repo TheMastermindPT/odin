@@ -75,8 +75,9 @@ export const build = (w) => {
 	commit(w.dir, "src/a.mjs", "export const a = 1;\n", "s1");
 };
 
-/** `odin run ...args` in `dir`, `late` ms from now; `during` is one act per wait, one that
-    gives false is done again at the next, and `wait` stands for the wait that Ctrl+C can
+/** `odin run ...args` in `dir`, `late` ms from now; `during` is one act per wait, given what
+    moves the clock on and the lines said so far; one that gives false is done again at the
+    next, and `wait` stands for the wait that Ctrl+C can
     end. A run that takes more than `most` ms is a failed test. */
 export const run = (
 	w,
@@ -85,16 +86,20 @@ export const run = (
 ) => {
 	const said = [];
 	const left = [...during];
+	let skipped = late;
+	const skip = (ms) => {
+		skipped += ms;
+	};
 	const end = Date.now() + scaled(most);
 	const outcome = runFeature(args, {
 		cwd: dir,
 		env: w.claude.env,
 		say: (line) => said.push(line),
-		now: () => Date.now() + late,
+		now: () => Date.now() + skipped,
 		...(wait === undefined ? {} : { wait }),
 		sleep: () => {
 			if (Date.now() > end) throw new Error("the test: still waiting");
-			if (left[0]?.() !== false) left.shift();
+			if (left[0]?.(skip, said) !== false) left.shift();
 			Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25);
 		},
 	});

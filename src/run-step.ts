@@ -123,8 +123,13 @@ export type Plan = (
 	/** The files that a yes to an approval stop covers, from the home of `.odin/`; absent
 	    for any other step. */
 	readonly toApprove?: readonly string[];
+	/** The records that decide the step, as `odin next` names them. */
+	readonly evidence: readonly string[];
 	/** What the developer must see before they accept, as `odin next` lists it. */
 	readonly decisionNotes: readonly string[];
+	/** After a night: what the slice does and how to try it, which its question begins
+	    with; null for none. */
+	readonly lead: string | null;
 	/** What `odin next` was asked to suppose for it (next.ts); empty by day. */
 	readonly supposed: readonly string[];
 	/** The product choices of the night that come before the developer's yes, by number:
@@ -151,6 +156,7 @@ type Data = Where &
 	Step & {
 		readonly decision_notes: readonly string[];
 		readonly night_choices?: Plan["choices"];
+		readonly night_lead?: string;
 	};
 
 const unknown = (why: string): Stopped =>
@@ -266,8 +272,10 @@ export const planOf = (answer: Answer): Plan => {
 		feature,
 		slice_file,
 		...toApproveOf(data),
+		evidence: gate?.evidence ?? [],
 		decisionNotes: data.decision_notes,
 		supposed: supposedIn(answer.envelope),
+		lead: data.night_lead ?? null,
 		choices: data.night_choices ?? { open: [], turned: [] },
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)

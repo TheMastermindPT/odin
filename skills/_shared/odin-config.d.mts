@@ -129,6 +129,8 @@ export type RunConfig = {
 export type NightConfig = {
 	readonly offer_from: string | null;
 	readonly max_trials: number;
+	/** From which share of the week's Claude usage a night starts nothing new; null never. */
+	readonly stop_at_week_percent: number | null;
 };
 
 export type GuidanceMode = "inline" | "shadow";

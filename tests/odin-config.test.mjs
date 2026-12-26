@@ -50,7 +50,7 @@ const DEFAULTS = {
 	guidance: { mode: "inline", stale_after: 20, root_stale_after: 5 },
 	architecture: { postgres_stats_env: null },
 	facts: { shadow: false },
-	night: { offer_from: null, max_trials: 3 },
+	night: { offer_from: null, max_trials: 3, stop_at_week_percent: null },
 	run: {
 		max_features: 2,
 		weekly_limit: {

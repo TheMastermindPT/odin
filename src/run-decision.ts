@@ -145,13 +145,30 @@ export type Idle = {
 
 /** What `odin next ...args` says in the worktree at `root`, checked (run-step.ts). A panel
     of `odin run` itself that is still open, or was when its window closed, hides nothing
-    (run-panels.ts). */
-export const planAt = (root: AbsPath, args: readonly string[]): Plan => {
-	const plan = stepAt(root, args);
+    (run-panels.ts). `looks` holds what it said already, for a caller that asks several
+    things of one moment. */
+export const planAt = (
+	root: AbsPath,
+	args: readonly string[],
+	looks: Looks = new Map(),
+): Plan => {
+	const step = (words: readonly string[]): Plan => {
+		const key = JSON.stringify(words);
+		const plan = looks.get(key) ?? stepAt(root, words);
+		looks.set(key, plan);
+		return plan;
+	};
+	const plan = step(args);
 	const trial = trialIn(root, plan);
-	const first = trial === null ? null : beforeTrial(root, args, trial);
-	return turnedRound(root, first ?? plan);
+	if (trial === null) return turnedRound(root, plan);
+	// What the slices before the trial owe comes before its contract: it stands on them.
+	const first = step([...args, ...supposeWaiting(root)]);
+	const isBefore = first.label !== `${first.feature} ${trial}`;
+	return turnedRound(root, isBefore ? first : plan);
 };
+
+/** What `odin next` said, by its arguments (planAt). */
+export type Looks = Map<string, Plan>;
 
 /** `plan`, or the session that makes the change when the developer turned a product choice
     of the night round and nothing changed since (night-notes.ts). */
@@ -197,17 +214,6 @@ const withImplement = (plan: Plan, file: string | null): Plan | null => {
 
 const stepAt = (root: AbsPath, args: readonly string[]): Plan =>
 	planOf(toEnvelope(nextCommand, nextResult(args, root, isOwnPanel)));
-
-/** What the slices before the `trial` owe (run-trial.ts), which comes before its contract: a
-    trial stands on them. Null when they owe nothing. */
-const beforeTrial = (
-	root: AbsPath,
-	args: readonly string[],
-	trial: string,
-): Plan | null => {
-	const plan = stepAt(root, [...args, ...supposeWaiting(root)]);
-	return plan.label === `${plan.feature} ${trial}` ? null : plan;
-};
 
 const choice = (
 	label: string,
@@ -373,6 +379,14 @@ const settledWays = (to: string): readonly Choice[] => [
 const dueDecision = (root: AbsPath, plan: Plan): Decision | null =>
 	choiceDecision(root, plan) ?? decisionOf(root, plan);
 
+/** `question` between what the slice does and what the developer must see before a yes. */
+const withTold = (question: string, { lead, decisionNotes }: Plan): string => {
+	// What follows the question is a sentence of its own.
+	const isOpen = decisionNotes.length > 0 && !/[.?!]$/.test(question);
+	const parts = [lead ?? "", `${question}${isOpen ? "." : ""}`];
+	return [...parts, ...decisionNotes].filter((part) => part !== "").join(" ");
+};
+
 /** The decision that `plan` asks for in the worktree at `root`, or null for none. */
 export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	if (plan.kind !== "person" || NOT_OURS.has(plan.state)) return null;
@@ -385,10 +399,8 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
 	// Also where a yes proves nothing, as before the pull request: no question comes later.
 	const notes = plan.decisionNotes;
-	const text = [
-		`${questionOf(plan, decision, choices)}${coversText(scope)}`,
-		...notes,
-	].join(" ");
+	const question = `${questionOf(plan, decision, choices)}${coversText(scope)}`;
+	const text = withTold(question, plan);
 	return {
 		label,
 		state,

@@ -108,6 +108,7 @@ Running `/odin:init` writes `.odin/config.json` with `"$schema": "./config.schem
 | `run.max_features` | How many features `odin run` moves at once from one window (integer `1` to `4`). | `2` | `3` |
 | `night.offer_from` | Time of the day (`HH:MM`, the computer's clock, past midnight too) from which Claude offers `odin night` with your next message, until 08:00. | `null` (never offered) | `"23:00"` |
 | `night.max_trials` | How many slices a night builds beyond what you approved, one on the other, each on a branch of its own (integer `0` to `9`). `0` builds none. | `3` | `1` |
+| `night.stop_at_week_percent` | From which percent of the week's Claude usage a night starts nothing new (integer `1` to `100`). A session at work may finish. | Off (`null`) | `80` |
 | `run.weekly_limit.steps[].from` | Percent of the week's Claude usage from which a step counts (integer `1` to `100`). An empty `steps` list never lowers the number of features. | `90` | `80` |
 | `run.weekly_limit.steps[].max_features` | How many features `odin run` moves at once from there on (integer `0` to `4`). `0` starts nothing new. Of the steps that are reached, the lowest number counts; it never raises `run.max_features`. | `2` | `1` |
 | `run.weekly_limit.ignore_if_reset_within_hours` | No step counts when the week resets within this many hours (integer `0` to `168`). | `12` | `24` |

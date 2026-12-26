@@ -8,12 +8,21 @@
 import { TRIAL_NOTE } from "./next-parts.ts";
 import { addChoice, type Choice } from "./night-choices.ts";
 import { openChoiceIn, type Unread, whyUnread } from "./run-contract-read.ts";
-import { changeAsked, planAt, type Unfinished } from "./run-decision.ts";
+import {
+	changeAsked,
+	type Looks,
+	planAt,
+	type Unfinished,
+} from "./run-decision.ts";
 import { isStoppedByHand } from "./run-interrupted.ts";
 import type { Newest, RunLog, Step } from "./run-log.ts";
 import {
+	BROKEN_WAIT_MS,
+	HUNG_MS,
+	hungTold,
 	isToReply,
 	MAX_BROKEN,
+	MAX_HUNG,
 	MAX_STARTS,
 	MAX_UNCHANGED,
 	NIGHT_OVER,
@@ -24,6 +33,7 @@ import {
 	nightRules,
 	reviewContract,
 } from "./run-night.ts";
+import { isOutage, outageWait } from "./run-outage.ts";
 import { isChangedSince, type Said, standingWord } from "./run-said.ts";
 import type { Plan } from "./run-step.ts";
 import {
@@ -57,10 +67,19 @@ export class NightShift {
 	readonly #run: Run;
 	/** How many sessions each state of each slice got in this run. */
 	readonly #starts = new Map<string, number>();
+	/** What `odin next` said in the look at the step that goes on now: each question of it
+	    starts some fifty programs. */
+	readonly #looks: Looks = new Map();
+	/** The names in it that the newest session counts for. */
+	#newest: readonly string[] = [];
 	/** The lines of #sayOnce. */
 	readonly #said = new Set<string>();
 	/** How many sessions in a row broke off. */
 	#broken = 0;
+	/** And how many of them in a row for want of a connection (run-outage.ts). */
+	#outages = 0;
+	/** How often each session was told that something it started hung. */
+	readonly #hung = new Map<string, number>();
 	/** What `odin next` supposed for the step looked up last; empty by day. */
 	#supposed: readonly string[] = [];
 	/** What the next session is told of its step besides (run-step.ts Plan). */
@@ -77,7 +96,7 @@ export class NightShift {
 
 	#planAt(...supposed: readonly string[]): Plan {
 		const { repo, named } = this.#run;
-		const plan = planAt(repo.root, [...named, ...supposed]);
+		const plan = planAt(repo.root, [...named, ...supposed], this.#looks);
 		this.#supposed = plan.supposed;
 		return plan;
 	}
@@ -85,10 +104,13 @@ export class NightShift {
 	/** The step of `odin next`, or at night the session that takes the place of a person,
 	    until it had its share of them. */
 	plan(): Plan {
-		const asked = this.#planAt();
-		if (this.night === null) return asked;
-		const said = this.#wordOn(asked);
-		return said === null ? this.#planOn(asked) : this.#heed(said, asked);
+		this.#looks.clear();
+		if (this.night === null) return this.#planAt();
+		const plan = this.#planAt("--suppose-accepted");
+		const said = this.#wordOn(plan);
+		return said === null
+			? this.#planOn(plan)
+			: this.#heed(said, this.#planAt());
 	}
 
 	/** The word of the developer on the feature of `plan` that the night does not go past. */
@@ -130,16 +152,15 @@ export class NightShift {
 			: null;
 	}
 
-	/** The step of the night when nothing they said holds it: `asked` is that of the day. */
-	#planOn(asked: Plan): Plan {
-		const plan = this.#planAt("--suppose-accepted");
+	/** The step of the night when nothing they said holds it: `plan` supposes accepted what is
+	    proven. That of the day is only looked up when it is needed. */
+	#planOn(plan: Plan): Plan {
 		const move = this.#trial(plan) ?? nightPlan(this.#run.repo.root, plan);
 		if (move.kind !== "person" && this.hasStarts(move)) return move;
 		// What the developer is asked supposes nothing.
-		if (plan.kind === "person" && asked.kind === "person") {
-			this.#supposed = [];
-			return asked;
-		}
+		const asked = this.#planAt();
+		if (plan.kind === "person" && asked.kind === "person") return asked;
+		this.#supposed = plan.supposed;
 		return plan;
 	}
 
@@ -271,6 +292,7 @@ export class NightShift {
 			return null;
 		}
 		if (isDry) return step;
+		this.#looks.clear();
 		say(part, `its contract is not approved: built on ${opened.branch}`);
 		return this.#trial(plan, below);
 	}
@@ -301,9 +323,14 @@ export class NightShift {
 		const name = `${label} ${state}`;
 		const choice = this.#starts.has(name) ? null : nightChoice(plan);
 		if (choice !== null) this.#record(label, choice);
-		for (const one of [name, key])
-			this.#starts.set(one, (this.#starts.get(one) ?? 0) + 1);
+		this.#newest = [name, key];
+		this.#count(1);
 		this.#told = plan.told ?? null;
+	}
+
+	#count(by: number): void {
+		for (const one of this.#newest)
+			this.#starts.set(one, this.#countOf(one) + by);
 	}
 
 	/** Records a choice of procedure that the run itself takes. */
@@ -367,11 +394,38 @@ export class NightShift {
 	/** Notes a session that ended well. */
 	endedWell(): void {
 		this.#broken = 0;
+		this.#outages = 0;
 	}
 
-	/** Notes a session that broke off; whether the run tries again. */
-	brokeOff(): boolean {
+	/** Notes a session that broke off with `why`: how long the run waits before it tries
+	    again (ms), or null when it does not. An outage is waited out as long as the night
+	    is on. */
+	brokeOff(why: string): number | null {
+		if (this.night === null) return null;
+		if (isOutage(why)) {
+			this.#outages += 1;
+			// A start that an outage took is no try of its step.
+			this.#count(-1);
+			this.#newest = [];
+			return outageWait(this.#outages);
+		}
 		this.#broken += 1;
-		return this.night !== null && this.#broken < MAX_BROKEN;
+		return this.#broken < MAX_BROKEN ? BROKEN_WAIT_MS : null;
+	}
+
+	/** How long something that a session started may run after its turn, with nothing new
+	    from it (ms): as long as it likes by day. */
+	get hungAfter(): number {
+		return this.night === null ? Number.POSITIVE_INFINITY : HUNG_MS;
+	}
+
+	/** What the session `id` is told when `hung`, the last thing it did, left something
+	    running that was ended; null for nothing, and once it was told so MAX_HUNG times. */
+	hungText(id: string, hung: string | null): string | null {
+		if (hung === null || this.night === null) return null;
+		const before = this.#hung.get(id) ?? 0;
+		if (before >= MAX_HUNG) return null;
+		this.#hung.set(id, before + 1);
+		return hungTold(hung);
 	}
 }

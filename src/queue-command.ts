@@ -26,6 +26,9 @@
 // A command that runs inside a slot and calls `odin queue` again runs at once, in the slot
 // its caller has (HELD_VARIABLE): waiting for that slot would never end.
 //
+// `--time-limit` ends a command, with all it started, that runs longer (queue-limit.ts): exit
+// 125, and no run on record.
+//
 // Every run that ends with an exit code is recorded in the repository's full-suite run
 // record (suite-log.ts), which `odin suite-proof` reads; a run outside git is not.
 //
@@ -56,6 +59,7 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { mutationRun } from "./mutation-run.ts";
+import { timeLimitOf } from "./queue-limit.ts";
 import { type Limits, limitsIn, minutes, waitInSlot } from "./queue-load.ts";
 import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
 import {
@@ -73,7 +77,7 @@ import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
 
 const USAGE =
-	"odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
+	"odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
 
 const GAVE_UP = 124;
 export const BROKEN = 125;
@@ -99,6 +103,8 @@ type Wanted = {
 	readonly slots: number;
 	/** In milliseconds; Infinity without --max-wait. */
 	readonly maxWait: number;
+	/** How long the command may run (ms); null for as long as it likes (queue-limit.ts). */
+	readonly timeLimit: number | null;
 	/** The room the computer must have. */
 	readonly room: Limits;
 	readonly label: string;
@@ -220,6 +226,7 @@ const parse = (
 		{
 			slots: { type: "string" },
 			"max-wait": { type: "string" },
+			"time-limit": { type: "string" },
 			label: { type: "string" },
 			mutation: { type: "string" },
 		},
@@ -227,6 +234,7 @@ const parse = (
 	const limits = {
 		slots: slotsOf(values.slots, env),
 		maxWait: waitOf(values["max-wait"]),
+		timeLimit: timeLimitOf(values["time-limit"], cwd),
 		room: limitsIn(env),
 	};
 	const words = split === -1 ? undefined : args.slice(split + 1);
@@ -365,9 +373,12 @@ const codeOf = (ended: Ended, [bin]: Call["command"]): number => {
 	return code;
 };
 
-const runCommand = (at: At, held: string | null, command: Call["command"]) => {
+/** What runs: the command, and how long it may. */
+type Work = Pick<Call, "command" | "timeLimit">;
+
+const runCommand = (at: At, held: string | null, work: Work) => {
 	try {
-		return runThere({ ...at, held, command });
+		return runThere({ ...at, held, ...work });
 	} catch (error) {
 		throw new QueueFailure(
 			BROKEN,
@@ -377,13 +388,10 @@ const runCommand = (at: At, held: string | null, command: Call["command"]) => {
 };
 
 /** Runs the command and records how it ended (suite-log.ts): its exit code. */
-const runRecorded = (
-	at: At,
-	held: string | null,
-	command: Call["command"],
-): number => {
+const runRecorded = (at: At, held: string | null, work: Work): number => {
+	const { command } = work;
 	const start = startRun(at.cwd);
-	const exit = codeOf(runCommand(at, held, command), command);
+	const exit = codeOf(runCommand(at, held, work), command);
 	const problem = recordRun(start, { cwd: at.cwd, command, exit });
 	if (problem !== null) say(problem);
 	return exit;
@@ -409,7 +417,9 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 			},
 		);
 		if (problem !== undefined) say(problem);
-		return runRecorded({ ...at, env }, taken?.held ?? null, command);
+		const { timeLimit } = wanted;
+		const work = { command, timeLimit };
+		return runRecorded({ ...at, env }, taken?.held ?? null, work);
 	};
 	if (outerTurn(at) !== null) return start(null, false);
 	const line = { since: at.now(), joined: Date.now() };

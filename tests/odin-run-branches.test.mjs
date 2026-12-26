@@ -13,6 +13,7 @@ import {
 	accept,
 	approveS2,
 	branchOf,
+	builtTrial,
 	isThere,
 	pick,
 	s1Proven,
@@ -20,9 +21,8 @@ import {
 	s2Text,
 	TRIAL,
 	tip,
-	trialNight,
 } from "./helpers/night-fixtures.mjs";
-import { atCall, nightOff, run, turn } from "./helpers/run-window.mjs";
+import { atCall, nightOff, nightOn, run, turn } from "./helpers/run-window.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -33,11 +33,7 @@ const { temp, clean } = temps("odin-run-branches-");
 afterEach(clean);
 
 /** The morning after the night built s2 as a trial on s1. */
-const morning = () => {
-	const w = trialNight(temp());
-	nightOff(w.main);
-	return w;
-};
+const morning = () => builtTrial(temp());
 
 /** The same; then s1 got a commit more on its own branch and was accepted there. */
 const withOldTrial = () => {
@@ -53,7 +49,8 @@ describe("a session about s1 while the trial of s2 is checked out", () => {
 	it(
 		"works on the branch of s1",
 		() => {
-			const w = trialNight(temp());
+			const w = morning();
+			nightOn(w.main);
 			const { exitCode } = runCli(
 				[
 					...["night", "took", "--slice=s1", "--kind=product"],
@@ -67,7 +64,7 @@ describe("a session about s1 while the trial of s2 is checked out", () => {
 			expect(branchOf(w.dir)).toBe(TRIAL);
 			pick(w, run(w), "2. Turn it round");
 			let branch;
-			const changes = atCall(w, 3, () => {
+			const changes = atCall(w, 1, () => {
 				branch = branchOf(w.dir);
 				s1Proven(w, commit(w.dir, "src/a.mjs", "export const a = 2;\n", "s1"));
 				w.claude.end();
@@ -87,7 +84,7 @@ describe("a session about s1 while the trial of s2 is checked out", () => {
 			pick(w, run(w), "2. Request changes", "2. Request changes: round down");
 			put(w.dir, "src/b.mjs", "half\n");
 			const stop = run(w);
-			expect(w.claude.calls()).toHaveLength(2);
+			expect(w.claude.calls()).toEqual([]);
 			expect(branchOf(w.dir)).toBe(TRIAL);
 			expect(stop.exitCode).not.toBe(0);
 		},
@@ -120,7 +117,7 @@ describe("a trial that was built on an old s1", () => {
 			run(w);
 			expect(tip(w, KEPT)).toBe(w.Z);
 			expect(accept(w, S2, Z).data.decision).toBe("recorded");
-			run(w, ["--max-steps", "1"], { during: turn(w, 3) });
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
 			expect(isThere(w, KEPT)).toBe(false);
 		},
 		TIMEOUT,
@@ -137,7 +134,7 @@ describe("a trial that was built on an old s1", () => {
 			expect(accept(w, S1, w.F).data.decision).toBe("recorded");
 			git(w.dir, "reflog", "expire", "--expire=all", "--all");
 			approveS2(w);
-			run(w, ["--max-steps", "1"], { during: turn(w, 3) });
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
 			const Z = tip(w, "feat/s1");
 			expect(git(w.main, "rev-parse", `${Z}^`)).toBe(w.F);
 			const files = git(w.main, "ls-tree", "-r", "--name-only", Z);
@@ -161,7 +158,7 @@ describe("a trial that was built on an old s1", () => {
 			const stop = run(w);
 			expect(stop.exitCode).not.toBe(0);
 			expect(stop.told).toContain("no rebase on Fridays");
-			expect(w.claude.calls()).toHaveLength(2);
+			expect(w.claude.calls()).toEqual([]);
 			expect(tip(w, TRIAL)).toBe(w.Z);
 			expect(isThere(w, KEPT)).toBe(false);
 			expect(s2Text(w)).toContain(`build_branch: ${TRIAL}\n`);
@@ -179,8 +176,8 @@ describe("a trial that was built on an old s1", () => {
 			git(w.dir, "switch", "-q", TRIAL);
 			const old = commit(w.dir, "src/a.mjs", "export const a = 9;\n", "s2 b");
 			approveS2(w);
-			run(w, ["--max-steps", "1"], { during: turn(w, 3) });
-			expect(w.claude.calls()[2].prompt).toBe(
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
+			expect(w.claude.calls()[0].prompt).toBe(
 				`/odin:implement ${w.main}/${S2}`,
 			);
 			expect(branchOf(w.dir)).toBe("feat/s1");
@@ -211,8 +208,8 @@ describe("a trial that the developer does not want", () => {
 			expect(asked.data.asked).not.toContain("Drop the trial");
 			pick(w, asked, "1. Approve");
 			approveS2(w);
-			run(w, ["--max-steps", "1"], { during: turn(w, 3) });
-			expect(w.claude.calls()[2].prompt).toBe(
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
+			expect(w.claude.calls()[0].prompt).toBe(
 				`/odin:implement ${w.main}/${S2}`,
 			);
 		},
@@ -264,9 +261,9 @@ describe("a trial that the developer does not want", () => {
 			git(w.dir, "switch", "-q", "feat/s1");
 			git(w.dir, "branch", "-q", "-D", TRIAL);
 			approveS2(w);
-			const stop = run(w, ["--max-steps", "1"], { during: turn(w, 3) });
+			const stop = run(w, ["--max-steps", "1"], { during: turn(w, 1) });
 			expect(stop.said.join("\n")).not.toContain("went on");
-			expect(w.claude.calls()[2].prompt).toBe(
+			expect(w.claude.calls()[0].prompt).toBe(
 				`/odin:implement ${w.main}/${S2}`,
 			);
 			expect(s2Text(w)).toContain("build_branch: feat/s1\n");

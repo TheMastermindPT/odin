@@ -404,7 +404,7 @@ describe("a feature that waits for the developer at night", () => {
 
 describe("a session that broke off while the night is on", () => {
 	const WRITES = tool("Write", { file_path: "src/a.mjs" });
-	const ERROR = result("API Error: 500", { is_error: true });
+	const ERROR = result("API Error: 400 bad request", { is_error: true });
 	const dies = (w, n) => [
 		atCall(w, n, () => w.claude.stop({ lines: [WRITES, ERROR] })),
 	];
@@ -433,7 +433,7 @@ describe("a session that broke off while the night is on", () => {
 				wait: rested,
 			});
 			expect(stop.exitCode).toBe(2);
-			expect(stop.told).toContain("API Error: 500");
+			expect(stop.told).toContain("API Error: 400");
 			expect(w.claude.calls()).toHaveLength(4);
 		},
 		TIMEOUT,

@@ -25,7 +25,8 @@ that number near Claude's weekly usage limit: `{"steps": [{"from": 90, "max_feat
 "ignore_if_reset_within_hours": 12}` is the default.
 `"night": {"offer_from": "23:00"}` is the time from which the night is offered (**The
 Night**); left out, it never is. `"max_trials": 3` beside it is how many slices a night builds
-beyond what the developer approved, from 0 to 9.
+beyond what the developer approved, from 0 to 9. `"stop_at_week_percent": 80` (off when left
+out) is the share of Claude's week from which a night starts nothing new.
 In a Python test file, Python's own `ast` decides where a test is, whether it
 exists and whether it is skipped. `"facts": {"python": "<path>"}` names the
 Python to use (from the repository root; inside the repository only an
@@ -313,7 +314,8 @@ Plain `odin status` lists the developer's recorded decisions about the current f
 `odin next [--feature <slug>] [--slice <id>] [--brief <path>] [--suppose-accepted] [--suppose-approved <slice>]... [--suppose-trial <slice>]...` names the one next
 step for the work on this branch, with the record that decides it
 (`data.reason`, `data.gate`). It reads files and records only and writes nothing.
-`data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
+`data.night_lead`, there after a night only, says what the slice does and how to try it: begin
+the question with it. `data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
 word, in the question that asks the developer to accept.
 Run it when you pick up work, or when you are unsure which stage comes next. The
 exit code says who acts:
@@ -592,7 +594,7 @@ marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
 
 ## Heavy Commands Take Turns
 
-`odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] -- <command> [args...]`
+`odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] -- <command> [args...]`
 runs a command when no other `odin queue` on this computer runs one, in any repository.
 With `--slots 2`, two run at once: the largest number that a running or waiting call asked
 for counts for all of them, in the order they came. Inside `odin run` one run
@@ -615,7 +617,7 @@ A written `Full suite` line proves nothing; cite `odin suite-proof`. Its summary
 the command that ran; an uncommitted config can swap that command unseen, and the record
 cannot stop it, so check the named command.
 
-`odin queue [--slots <n>] [--max-wait <minutes>] [--label <text>] --mutation <base>`
+`odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] --mutation <base>`
 runs `mutation.command` (`.odin/config.json`) from the repository root on the source
 files changed from the merge-base with `<base>` to `HEAD`, excluding tests, non-source
 files, tool configs and generated files (left-out files are named on stderr). `{files}`
@@ -632,7 +634,9 @@ with `{files}` directly: point `mutation.command` at a project script that takes
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without
 the queue. Prefer a background Bash call: the wait and the run together can outlast a
-foreground one. `--max-wait` limits the wait only, never the run.
+foreground one. `--max-wait` limits the wait only, never the run. `--time-limit <minutes>`
+limits the run: a command over it is ended with all it started, exit 125, no result. In a
+session of the night it is 120 when left out; give more for a run that needs it, `0` for none.
 
 When its turn comes it looks at the computer for a moment, and waits while there is too
 little free memory or processor (`waiting for memory: 1.2 GB free, 3 GB needed`). After 10
@@ -710,9 +714,13 @@ rest on it; `odin night choices` lists them all.
 
 A question that such a session asks all the same gets those rules from `odin run`, not an
 answer. One that it puts aside, or asks again, stays open, and that feature stops. The run
-itself starts a missing review, gives a failed proof to a session, resumes one that broke
-off (up to 3 times in a row, 10 minutes apart), and lets one state of a slice have 3
-sessions at most. When a feature can go no further, the same call goes on with each other
+itself starts a missing review, gives a failed proof, a failed validation, a red suite after a
+merge and a deep review that used up its fix round to a session, and lets one state of a slice
+have 3 sessions at most. A session that broke off is resumed: up to 3 times in a row, 10
+minutes apart, and as long as the night lasts when the connection or the server was the
+reason, 10 to 30 minutes apart. What a session left running after its turn, with no sign for
+30 minutes, is ended with all it started, and the session is told so, twice at most. From
+`night.stop_at_week_percent` of Claude's week on nothing new starts, in no feature. When a feature can go no further, the same call goes on with each other
 feature that `odin run` was at before, once; it starts none that the developer did not, and
 none whose worktree has a Claude window open.
 

@@ -163,10 +163,11 @@ const MODELS = closed(
 		MODELS_KEYS.map((role) => [role, schema.oneOfValues(AGENT_MODELS)]),
 	),
 );
-// The shape of a time of the day and the range of the number are the parser's alone.
+// The shape of a time of the day and the ranges of the numbers are the parser's alone.
 const NIGHT = closed("night", NIGHT_KEYS, {
 	offer_from: text(),
 	max_trials: integer(),
+	stop_at_week_percent: integer(),
 });
 // The ranges of these numbers are the parser's alone.
 const WEEKLY_STEP = closed(

@@ -17,8 +17,11 @@
 // a slice that is proven, with clear reviews (`--suppose-accepted`), and records what it
 // starts for that reason as a choice of the night (nightChoice).
 //
-// Importable: nightNow, nightRules, nightChoice, NIGHT_OVER, NIGHT_REPLY, asideIn, isToReply, nightPlan, Night,
-// MAX_STARTS, MAX_UNCHANGED, MAX_BROKEN, BROKEN_WAIT_MS, NIGHT_STEPS.
+// Work that hangs is ended (run-watch.ts), and its session told so (hungTold).
+//
+// Importable: nightNow, nightRules, nightChoice, NIGHT_OVER, NIGHT_REPLY, hungTold, asideIn,
+// isToReply, nightPlan, reviewContract, Night, MAX_STARTS, MAX_UNCHANGED, MAX_BROKEN,
+// BROKEN_WAIT_MS, HUNG_MS, MAX_HUNG, NIGHT_STEPS.
 
 import { basename, resolve } from "node:path";
 import { nightAround } from "../skills/_shared/night.mjs";
@@ -42,6 +45,11 @@ export const MAX_UNCHANGED = 2;
 /** How many sessions in a row may break off, and the wait before the next try. */
 export const MAX_BROKEN = 4;
 export const BROKEN_WAIT_MS = 10 * 60_000;
+/** How long something may run on after the turn that started it, with nothing new from
+    it, and how often one session is told that it hung. */
+const HUNG_MIN = 30;
+export const HUNG_MS = HUNG_MIN * 60_000;
+export const MAX_HUNG = 2;
 /** The most steps of a run at night, when `--max-steps` does not say. */
 export const NIGHT_STEPS = 500;
 
@@ -78,7 +86,7 @@ export const nightRules = (
 		"(5) When the proofs of a slice are complete and its reviews are clear, end your turn. Do not ask whether it is accepted, and never run odin accept without --check.",
 		"(6) Local commits of this step on the branch that is checked out are allowed: one for each slice, amended while its own reviews go on; a fix of a deep review is a commit of its own and amends none. Nothing may leave the computer: no push, no pull request, no message.",
 		CROSS[cross ? "yes" : "no"],
-		'(7) Record each choice of rules 1 to 3 when you take it: odin night took --slice <id> --kind <product|finding|procedure> --what "<what was to decide>" --took "<what you took>" --instead "<another option>" --why "<why>" --undo "<what undoing it costs>". Each text has at most 300 characters. The developer reads them before they say yes.',
+		'(7) Record each choice of rules 1 to 3 when you take it: odin night took --slice <id> --kind <product|finding|procedure> --what "<what was to decide>" --took "<what you took>" --instead "<another option>" --why "<why>" --undo "<what undoing it costs>". Each text has at most 300 characters, in the language that you speak to the developer, in plain words of what they get, not of the code. The developer reads them before they say yes.',
 		"(8) No proof, review or test is left out or shortened because it is night, and a check that is broken never counts as passed.",
 		'To put work aside, end your turn with the question for the developer, with what was tried and learned in it, and "aside":true beside its questions: ODIN-QUESTION {"aside":true,"questions":[...]}. Do this only when the rules leave the decision to them.',
 		...supposed.map(
@@ -103,14 +111,8 @@ export const nightChoice = ({ state, label, supposed }: Plan): Told | null => {
 			undo: "nothing but that review, and the commits of its fixes",
 		};
 	if (state !== "build-owed") return null;
-	if (supposed.some((line) => line.startsWith(TRIAL_NOTE)))
-		return {
-			what: `The contract of ${label} waits for your approval`,
-			took: "build it as a trial, on a branch of its own",
-			instead: ["wait for you"],
-			why: "every reviewer read the contract and reported no blocker",
-			undo: "deleting that branch",
-		};
+	// A trial says itself what it is, in every question about it (night-notes.ts).
+	if (supposed.some((line) => line.startsWith(TRIAL_NOTE))) return null;
 	return {
 		what: `${label} comes after a slice that you have not accepted`,
 		took: "build it on that slice",
@@ -128,6 +130,11 @@ export const NIGHT_OVER =
 /** What a session gets that asked at night. The rules follow it (run-host.ts). */
 export const NIGHT_REPLY =
 	"Nobody answered your question, since the night is on. Settle it by the rules of the night below, record what you take, and go on with your step. When the rules leave it to the developer, put the work aside as they say.";
+
+/** What a session is told when what it left running was ended; `last` is the last thing it
+    did. */
+export const hungTold = (last: string): string =>
+	`Something you started still ran ${HUNG_MIN} minutes after your turn was over, with nothing new from it, so odin run ended it, with all that it had started. The last thing you did: ${last}. What it was to show is not shown: do not take it for passed. See what your step still needs, start nothing in the background without a time limit (odin queue takes --time-limit <minutes>), and finish the step.`;
 
 /** The questions `asked` as they are kept, and whether the session put them aside. */
 export const asideIn = (
@@ -161,21 +168,70 @@ export const isToReply = (
 	);
 };
 
-/** The skill call that settles a person's step at night, or null when it is the
-    developer's. */
-const callFor = ({ state, slice_file: file }: Plan): string | null => {
-	const isWork = ["review-or-accept", "proof-failed"].includes(state);
-	return isWork && file !== null ? `/odin:implement ${file}` : null;
+/** The skill call that settles a person's step at night, and what its session is told of it
+    besides. */
+type Call = { readonly next: string; readonly told?: string };
+
+/** `file`, from the home of `.odin/`, as a skill call names it. */
+const pathIn = (root: AbsPath, file: string): string =>
+	resolve(homeOf(readRepo(root)).root, file).replaceAll("\\", "/");
+
+const onFeature = (root: AbsPath, { feature }: Plan): string =>
+	`/odin:implement ${pathIn(root, `.odin/artifacts/features/${feature}/intent.md`)}`;
+
+const onSlice = (_: AbsPath, { slice_file: file }: Plan): Call | null =>
+	file === null ? null : { next: `/odin:implement ${file}` };
+
+/** The deep review after its one fix round: read once more when no review names the fixes,
+    fixed once more when it found blockers again. */
+const onReview = (root: AbsPath, plan: Plan): Call => {
+	const [blocked] = plan.evidence.filter((line) => line.endsWith(" blocked"));
+	const file = blocked?.replace(/: merge_status blocked$/, "");
+	return file === undefined
+		? {
+				next: "/odin:deep-review",
+				told: "The fix round of the deep review ran, and no review read the fixes. The rules of the night allow one more deep review: make it.",
+			}
+		: {
+				next: `/odin:implement ${pathIn(root, file)}`,
+				told: "The deep review found blockers again after its fix round. The rules of the night allow one more fix round: make it, with another mechanism where the last fix did not hold.",
+			};
 };
+
+/** The person's steps that are work at night, each with what a session does there. Any
+    other one is the developer's. */
+const CALLS: {
+	readonly [state: string]: (root: AbsPath, plan: Plan) => Call | null;
+} = {
+	"review-or-accept": onSlice,
+	"proof-failed": onSlice,
+	"review-cap": onReview,
+	"validation-failed": (root, plan) => ({
+		next: onFeature(root, plan),
+		told: `The validation of the feature failed: ${personText(plan)}. Read that report, repair what it names, each repair proven as any other, and commit it on top as a fix of the review it belongs to. Do not write a report yourself: the validation runs again after this step. Change no approved contract, and put aside what only the developer can settle.`,
+	}),
+	"suite-failed": (root, plan) => ({
+		next: onFeature(root, plan),
+		told: `The full suite is red after a merge that was solved by hand: ${personText(plan)}. Find which of these it is. A slice's code was lost in the merge: repair it in a commit on top. The computer or the environment was the reason: run the suite again as that text names it. The test is red on the target branch too: that is the developer's, so put it aside.`,
+	}),
+};
+
+const personText = (plan: Plan): string =>
+	plan.kind === "person" ? plan.decision : plan.state;
 
 /** `plan`, or the session that takes its place at night (see the header). */
 export const nightPlan = (root: AbsPath, plan: Plan): Plan => {
 	if (plan.kind !== "person" || plan.feature === null) return plan;
 	if (plan.state === "draft") return reviewContract(root, plan) ?? plan;
-	const next = callFor(plan);
-	if (next === null) return plan;
+	const call = Object.hasOwn(CALLS, plan.state)
+		? (CALLS[plan.state]?.(root, plan) ?? null)
+		: null;
+	if (call === null) return plan;
 	const { kind: _, decision: __, ...rest } = plan;
-	return { ...rest, kind: "agent", stage: "implement", next };
+	const stage = call.next.startsWith("/odin:deep-review")
+		? "deep-review"
+		: "implement";
+	return { ...rest, kind: "agent", stage, ...call };
 };
 
 /** The session that finishes the contract that `plan` waits for, its review included;

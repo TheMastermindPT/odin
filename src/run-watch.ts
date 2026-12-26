@@ -13,13 +13,16 @@
 //   a Limited  it ended at Claude's usage limit (run-pause.ts), reached or not.
 // The tokens the turn used (run-usage.ts), and whether it used a tool, are told once it
 // ended, however (onOver).
-// How long a turn may take is not limited, and it is never silent: what the session says,
+// How long a turn may take is not limited. What it left running after it may be: at night
+// that is ended once it gave no sign for as long as `hungAfter` says, with all that is
+// under the turn's own process and nothing else. The turn is never silent: what the session says,
 // at most every two minutes; every command that was refused; a question, also while
 // something its turn started still runs; and when nothing was printed
 // for five minutes, that, with the last thing it did.
 //
 // Importable: watchTurn, hasEndedWell, Ended, Work, Unsure, Undelivered, Limited.
 
+import { killTreeAt } from "../skills/_shared/spawn-tree.mjs";
 import {
 	type Event,
 	type Host,
@@ -63,6 +66,7 @@ export class Limited extends Stopped {
 	readonly isReached: boolean;
 	/** When Claude Code printed them (ms). */
 	readonly saidAt: number;
+
 	constructor(
 		why: string,
 		{ said, isReached, saidAt }: Pick<Limited, "said" | "isReached" | "saidAt">,
@@ -77,7 +81,12 @@ export class Limited extends Stopped {
 
 /** How a turn ended: its last words, and its questions (the input of AskUserQuestion as
     JSON, or the words as they came). */
-export type Ended = { readonly text: string; readonly asked: string | null };
+export type Ended = {
+	readonly text: string;
+	readonly asked: string | null;
+	/** The last thing it did before something it left running was ended; null for none. */
+	readonly hung: string | null;
+};
 
 /** What a turn used and did. */
 export type Work = {
@@ -101,6 +110,8 @@ type Watched = {
 	readonly onEvent: (event: Event) => void;
 	/** Called once the turn is followed no more. */
 	readonly onOver: (work: Work) => void;
+	/** How long what a turn started may run on after it without a sign (ms). */
+	readonly hungAfter: () => number;
 	readonly sleep: (ms: number) => void;
 	readonly now: () => number;
 };
@@ -209,6 +220,8 @@ class Watcher {
 	#shown: string | null = null;
 	#newsAt: number;
 	#quietAt: number;
+	/** When the turn printed something last. */
+	#eventAt: number;
 	/** When its turn was last seen not to be over. */
 	#workedAt: number;
 	#lookedAt = 0;
@@ -219,6 +232,7 @@ class Watcher {
 		this.#stream = new Stream(watched.host.base(watched.turn));
 		this.#newsAt = watched.now() - NEWS_MS;
 		this.#quietAt = watched.now();
+		this.#eventAt = watched.now();
 		this.#workedAt = watched.now();
 	}
 
@@ -311,9 +325,28 @@ class Watcher {
 		throw this.#stopped("its process is gone");
 	}
 
-	#result(): Ended {
+	#result(hung: string | null = null): Ended {
 		const { text, asked } = this.#told;
-		return { text: wordsOf(text), asked };
+		return { text: wordsOf(text), asked, hung };
+	}
+
+	/** Ends what the turn left running once it gave no sign for too long: only the tree of
+	    the process that this turn is. How the turn ended, or null while that may go on. */
+	#endHung(): Ended | null {
+		const { now, since, say, hungAfter } = this.#w;
+		const { isOver, pid, action } = this.#told;
+		if (!isOver || now() - this.#eventAt < hungAfter()) return null;
+		if (pid === null || !isRunning(pid, since)) return null;
+		this.#eventAt = now();
+		const { ok, detail } = killTreeAt(pid);
+		if (!ok) {
+			say(`what it left running cannot be ended: ${detail}`);
+			return null;
+		}
+		say(`ended what it left running, which gave no sign for 30 min`);
+		if (this.#told.failure !== null)
+			throw this.#stopped("what it left running was ended");
+		return this.#result(action);
 	}
 
 	#ended({ status, code, message, signal }: Event): Ended {
@@ -330,6 +363,22 @@ class Watcher {
 
 	/** Reads what is new; how the turn ended, or null. */
 	#look(): Ended | null {
+		this.#readNew();
+		const { exit } = this.#told;
+		if (exit !== null) return this.#ended(exit);
+		this.#tellNews();
+		this.#tellQuestion();
+		this.#tellQuiet();
+		const hung = this.#endHung();
+		if (hung !== null) return hung;
+		const { changedAt } = this.#stream;
+		if (changedAt !== null) return this.#gone(changedAt);
+		this.#refuseUnstarted();
+		return null;
+	}
+
+	/** Takes in what the turn printed since the last look. */
+	#readNew(): void {
 		const events = this.#stream.read();
 		for (const event of events) {
 			this.#told.add(event);
@@ -339,18 +388,12 @@ class Watcher {
 			this.#hasStarted = true;
 			this.#w.onStarted();
 		}
-		if (events.length > 0) this.#quietAt = this.#w.now();
+		if (events.length > 0) {
+			this.#quietAt = this.#w.now();
+			this.#eventAt = this.#quietAt;
+		}
 		for (const refused of this.#told.refused.splice(0))
 			this.#w.say(`refused: ${refused}`);
-		const { exit } = this.#told;
-		if (exit !== null) return this.#ended(exit);
-		this.#tellNews();
-		this.#tellQuestion();
-		this.#tellQuiet();
-		const { changedAt } = this.#stream;
-		if (changedAt !== null) return this.#gone(changedAt);
-		this.#refuseUnstarted();
-		return null;
 	}
 
 	run(): Ended {

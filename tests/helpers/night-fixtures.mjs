@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { expect } from "vitest";
 import { recordApproval } from "../../skills/_shared/approval.mjs";
 import { contractHash } from "../../skills/_shared/test-contract.mjs";
+import { openTrial } from "../../src/run-trial.ts";
 import { commit, odin, passedAt, S1, S2, sliceText } from "./next-fixtures.mjs";
 import {
 	packetIn,
@@ -100,6 +101,19 @@ export const builds = (w, n) =>
 		s2Proven(w, commit(w.dir, "src/b.mjs", "b\n", "s2"));
 		w.claude.end();
 	});
+
+/** What a night leaves that built s2 as a trial, made without its sessions: the branch by
+    the run's own code, the commit and its proofs, after `review` of its contract. No call
+    of the fake is counted, and the night is off. */
+export const builtTrial = (root, { review = () => {}, ...options } = {}) => {
+	const w = waitingWorld(root, { ...options, night: false });
+	put(w.main, S2, sliceText(DOC));
+	review(w);
+	expect(openTrial(w.dir, "s2")).toEqual({ branch: TRIAL });
+	const Z = commit(w.dir, "src/b.mjs", "b\n", "s2");
+	s2Proven(w, Z);
+	return { ...w, Z };
+};
 
 /** The night that designs s2 and builds it as a trial, and its commit. */
 export const trialNight = (root) => {

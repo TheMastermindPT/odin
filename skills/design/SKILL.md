@@ -62,7 +62,7 @@ Use these sections, keeping each fact in one authoritative place. In a feature, 
 | Intent | User outcome, scope, non-goals, constraints, and links to existing authoritative requirements. |
 | Architecture | Ownership, boundaries, data flow, integration points, important signatures or schema shapes, and rationale with source evidence. |
 | Decisions | Settled choices, rejected alternatives when material, inherited commitment references, and explicitly reopened decisions. |
-| Next Slice | Stable `slice_id`, behavior IDs, deliverable, affected source/test paths (the seams intent review reads; they stay out of the Test Contract), dependencies, and canonical contract references. |
+| Next Slice | First two lines for the developer, in plain words: `Does: <what they get, in one plain sentence>` and `Try it: <how to see it, step by step>`. Then stable `slice_id`, behavior IDs, deliverable, affected source/test paths (the seams intent review reads; they stay out of the Test Contract), dependencies, and canonical contract references. |
 | Test Contracts | Only contracts this artifact owns; otherwise file + section + exact content hash pointers to their owner. |
 | Deferred Work | Later outcomes, dependencies, unknowns, and triggers for refining them; no executable phase headings. |
 | Verification Notes | Relevant risks, source anchors, known baseline warnings, and evidence locations. |

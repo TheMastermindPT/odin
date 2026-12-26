@@ -3,19 +3,20 @@
 // proven trial only when each reader of that one said that its contract leaves no product
 // choice open, and never more of them than `night.max_trials`; each has a branch of its
 // own; and in the morning they are asked from the lowest up, where a yes keeps every proof
-// and a drop takes with it what stands on it. The real `claude` is never called.
+// and a drop takes with it what stands on it. What a night left before the case begins is
+// made without its sessions (builtTrial). The real `claude` is never called.
 
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordApproval } from "../skills/_shared/approval.mjs";
+import { openTrial } from "../src/run-trial.ts";
 import { commit, S1, S2, sliceText } from "./helpers/next-fixtures.mjs";
 import {
 	accept,
 	approveS2,
 	branchOf,
-	builds,
+	builtTrial,
 	DOC,
-	designs,
 	intentReviews,
 	isThere,
 	pick,
@@ -25,118 +26,117 @@ import {
 	s2Proven,
 	TRIAL,
 	tip,
-	waitingWorld,
 } from "./helpers/night-fixtures.mjs";
 import { ROLES } from "./helpers/review-fixtures.mjs";
-import { atCall, nightOff, run, turn } from "./helpers/run-window.mjs";
+import { atCall, nightOn, run, turn } from "./helpers/run-window.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
-const TIMEOUT = scaled(400_000);
+const TIMEOUT = scaled(240_000);
 const { temp, clean } = temps("odin-run-stack-");
 afterEach(clean);
 
 const S3 = ".odin/artifacts/features/alpha/slices/03-s3.md";
 const THIRD = "trial/alpha-s3";
 const prompts = (w) => w.claude.calls().map(({ prompt }) => prompt);
+const writesThird = (w) =>
+	put(w.main, S3, sliceText({ ...DOC, contracts: ["s3-v1"] }));
 
-/** s1 proven at night, with s2 and s3 planned after it. */
-const evening = (config) => {
-	const w = waitingWorld(temp(), { later: "[s2, s3]" });
+/** s2 is a proven trial on s1, read by its readers as `review` says; s3 is planned, and the
+    night is on. */
+const evening = ({ review = intentReviews, config } = {}) => {
+	const w = builtTrial(temp(), { later: "[s2, s3]", review });
 	if (config !== undefined)
 		put(
 			w.main,
 			".odin/config.json",
 			JSON.stringify({ version: 1, night: config }),
 		);
+	nightOn(w.main);
 	return w;
 };
 
-/** The nth call writes the contract of s3, which its readers find clear. */
-const designsThird = (w, n) =>
-	atCall(w, n, () => {
-		w.designedOn = branchOf(w.dir);
-		put(w.main, S3, sliceText({ ...DOC, contracts: ["s3-v1"] }));
-		reviewsOf(w, { file: S3, slice: "s3-v1" });
-		w.claude.end();
-	});
-
-const thirdProven = (w, commit, base) =>
-	provenOn(w, { file: S3, slice: "s3-v1", base, commit });
-
-/** The nth call builds s3 and proves it. */
-const buildsThird = (w, n) =>
-	atCall(w, n, () => {
-		const base = git(w.dir, "rev-parse", "HEAD");
-		thirdProven(w, commit(w.dir, "src/c.mjs", "c\n", "s3"), base);
-		w.claude.end();
-	});
-
-/** The night that builds s2 on s1 and s3 on s2. */
-const stack = () => {
-	const w = evening();
-	w.stop = run(w, [], {
-		during: [
-			...[designs(w, 1), builds(w, 2)],
-			...[designsThird(w, 3), buildsThird(w, 4)],
-		],
-	});
-	return { ...w, Z: tip(w, TRIAL), T: tip(w, THIRD) };
+/** Builds s3 on what is checked out, and proves it. */
+const buildsThird = (w) => {
+	const base = git(w.dir, "rev-parse", "HEAD");
+	const T = commit(w.dir, "src/c.mjs", "c\n", "s3");
+	provenOn(w, { file: S3, slice: "s3-v1", base, commit: T });
+	return T;
 };
+
+/** The morning after a night that built s2 on s1 and s3 on s2. */
 const morning = () => {
-	const w = stack();
-	nightOff(w.main);
-	return w;
+	const w = builtTrial(temp(), { later: "[s2, s3]" });
+	writesThird(w);
+	expect(openTrial(w.dir, "s3")).toEqual({ branch: THIRD });
+	return { ...w, T: buildsThird(w) };
 };
 const approveThird = (w) =>
 	expect(recordApproval(join(w.main, S3), ["s3-v1"], w.main).decision).toBe(
 		"recorded",
 	);
 
-describe("a night with two slices planned after the one that waits", () => {
-	it(
-		"builds each on the one before it, and the morning asks from the lowest up",
-		() => {
-			const w = stack();
-			expect(prompts(w)).toEqual([
-				expect.stringMatching(/^\/odin:design .* s2$/),
-				`/odin:implement ${w.main}/${S2}`,
-				expect.stringMatching(/^\/odin:design .* s3$/),
-				`/odin:implement ${w.main}/${S3}`,
-			]);
-			// The code that s3 is designed on is that of s2.
-			expect(w.designedOn).toBe(TRIAL);
-			expect(tip(w, "feat/s1")).toBe(w.Y);
-			expect(git(w.main, "rev-parse", `${w.Z}^`)).toBe(w.Y);
-			expect(git(w.main, "rev-parse", `${w.T}^`)).toBe(w.Z);
-			const { system } = w.claude.calls()[3];
-			expect(system).toContain("the contract of s2 is not approved");
-			expect(system).toContain("the contract of s3 is not approved");
-			expect(w.stop.data.asked).toContain("s1: do you accept the result?");
+it(
+	"the night designs and builds the next slice on a proven trial, on a branch of its own",
+	() => {
+		const w = evening();
+		let designedOn;
+		const designs = atCall(w, 1, () => {
+			designedOn = branchOf(w.dir);
+			writesThird(w);
+			reviewsOf(w, { file: S3, slice: "s3-v1" });
+			w.claude.end();
+		});
+		const builds = atCall(w, 2, () => {
+			buildsThird(w);
+			w.claude.end();
+		});
+		const stop = run(w, [], { during: [designs, builds] });
+		expect(prompts(w)).toEqual([
+			expect.stringMatching(/^\/odin:design .* s3$/),
+			`/odin:implement ${w.main}/${S3}`,
+		]);
+		// The code that s3 is designed on is that of s2.
+		expect(designedOn).toBe(TRIAL);
+		expect(tip(w, "feat/s1")).toBe(w.Y);
+		expect(tip(w, TRIAL)).toBe(w.Z);
+		expect(git(w.main, "rev-parse", `${THIRD}^`)).toBe(w.Z);
+		const { system } = w.claude.calls()[1];
+		expect(system).toContain("the contract of s2 is not approved");
+		expect(system).toContain("the contract of s3 is not approved");
+		// What waits for the developer comes from below.
+		expect(stop.data.asked).toContain("s1: do you accept the result?");
+	},
+	TIMEOUT,
+);
 
-			// The morning asks from the lowest up, and a yes to each keeps its proofs.
-			nightOff(w.main);
-			const asked = () => run(w).data.asked;
-			accept(w, S1, w.Y);
-			const contract = asked();
-			expect(contract).toContain("s2 is a trial of the night");
-			expect(contract).toContain("built s3 on it");
-			approveS2(w);
-			expect(asked()).toContain("s2: do you accept the result?");
-			expect(tip(w, "feat/s1")).toBe(w.Z);
-			expect(isThere(w, TRIAL)).toBe(false);
-			expect(tip(w, THIRD)).toBe(w.T);
-			expect(accept(w, S2, w.Z).data.decision).toBe("recorded");
-			expect(asked()).toContain("s3 is a trial of the night");
-			approveThird(w);
-			expect(asked()).toContain("s3: do you accept the result?");
-			expect(tip(w, "feat/s1")).toBe(w.T);
-			expect(accept(w, S3, w.T).data.decision).toBe("recorded");
-			expect(prompts(w)).toHaveLength(4);
-		},
-		TIMEOUT,
-	);
-});
+it(
+	"the morning asks from the lowest up, and a yes to each keeps all proofs",
+	() => {
+		const w = morning();
+		const asked = () => run(w).data.asked;
+		accept(w, S1, w.Y);
+		const contract = asked();
+		expect(contract).toContain("s2 is a trial of the night");
+		expect(contract).toContain("built s3 on it");
+		// Each sentence ends, and what a trial is stands there once.
+		expect(contract).toContain(`A yes covers ${S2}. s2 is a trial`);
+		expect(contract).not.toContain("Procedure #");
+		approveS2(w);
+		expect(asked()).toContain("s2: do you accept the result?");
+		expect(tip(w, "feat/s1")).toBe(w.Z);
+		expect(isThere(w, TRIAL)).toBe(false);
+		expect(tip(w, THIRD)).toBe(w.T);
+		expect(accept(w, S2, w.Z).data.decision).toBe("recorded");
+		expect(asked()).toContain("s3 is a trial of the night");
+		approveThird(w);
+		expect(asked()).toContain("s3: do you accept the result?");
+		expect(tip(w, "feat/s1")).toBe(w.T);
+		expect(accept(w, S3, w.T).data.decision).toBe("recorded");
+		expect(prompts(w)).toEqual([]);
+	},
+	TIMEOUT,
+);
 
 describe("no slice is built on a trial", () => {
 	it.each([
@@ -145,16 +145,13 @@ describe("no slice is built on a trial", () => {
 	])(
 		"when %s in its contract",
 		(_, openChoices, why) => {
-			const w = evening();
-			const review = () => {
+			const review = (w) => {
 				intentReviews(w);
 				intentReviews(w, [ROLES[2]], { openChoices });
 			};
-			const stop = run(w, [], {
-				during: [designs(w, 1, review), builds(w, 2)],
-				most: 90_000,
-			});
-			expect(prompts(w)).toHaveLength(2);
+			const w = evening({ review });
+			const stop = run(w, [], { most: 60_000 });
+			expect(prompts(w)).toEqual([]);
 			expect(stop.said.filter((line) => line.includes(why))).toEqual([
 				expect.stringContaining("no slice is built on it"),
 			]);
@@ -163,17 +160,13 @@ describe("no slice is built on a trial", () => {
 		TIMEOUT,
 	);
 
-	it.each([
-		[1, 2],
-		[0, 1],
-	])(
+	it.each([1, 0])(
 		"over night.max_trials %i",
-		(max_trials, sessions) => {
-			const w = evening({ max_trials });
-			run(w, [], { during: [designs(w, 1), builds(w, 2)], most: 90_000 });
-			expect(prompts(w)).toHaveLength(sessions);
+		(max_trials) => {
+			const w = evening({ config: { max_trials } });
+			run(w, [], { most: 60_000 });
+			expect(prompts(w)).toEqual([]);
 			expect(isThere(w, THIRD)).toBe(false);
-			expect(isThere(w, TRIAL)).toBe(max_trials > 0);
 		},
 		TIMEOUT,
 	);
@@ -204,7 +197,7 @@ describe("the lowest of two trials", () => {
 			s1Proven(w, w.F);
 			accept(w, S1, w.F);
 			approveS2(w);
-			run(w, ["--max-steps", "1"], { during: turn(w, 5) });
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
 			const Z = tip(w, "feat/s1");
 			expect(git(w.main, "rev-parse", `${Z}^`)).toBe(w.F);
 			expect(tip(w, THIRD)).toBe(w.T);
@@ -212,7 +205,7 @@ describe("the lowest of two trials", () => {
 			expect(accept(w, S2, Z).data.decision).toBe("recorded");
 			expect(run(w).data.asked).toContain("built on an old s2");
 			approveThird(w);
-			run(w, ["--max-steps", "1"], { during: turn(w, 5) });
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
 			const T = tip(w, "feat/s1");
 			expect(git(w.main, "rev-parse", `${T}^`)).toBe(Z);
 			expect(git(w.main, "show", "--name-only", "--format=", T)).toBe(
@@ -238,3 +231,18 @@ describe("the lowest of two trials", () => {
 		TIMEOUT,
 	);
 });
+
+it(
+	"the question about s1 begins with what it does, and says that the app holds the later work too",
+	() => {
+		const w = morning();
+		const { asked } = run(w).data;
+		const [{ question }] = JSON.parse(asked).questions;
+		expect(question).toMatch(
+			/^s1 does this: .* s1: do you accept the result\?/,
+		);
+		expect(question).toContain("holds the night's work on s2 and s3 too");
+		expect(question).toContain("git switch feat/s1 shows s1 alone");
+	},
+	TIMEOUT,
+);

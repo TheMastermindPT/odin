@@ -111,7 +111,6 @@ import { loadEnv, withEnv } from "./run-load.ts";
 import { type Newest, RunLog, type Step } from "./run-log.ts";
 import {
 	asideIn,
-	BROKEN_WAIT_MS,
 	MAX_STARTS,
 	NIGHT_REPLY,
 	NIGHT_STEPS,
@@ -308,6 +307,7 @@ type Ending =
 	| "kept"
 	| "nothing-changed"
 	| "max-steps"
+	| "week"
 	| "interrupted"
 	| "dry-run"
 	| "overlap"
@@ -349,6 +349,9 @@ const NAP_MS = 60_000;
 
 /** The worktree of a run, and the caller's when that is another one. */
 type Where = { readonly repo: Repo; readonly from: Repo | null };
+
+/** The stop at Claude's usage limit, which holds for every other feature too. */
+class AtLimit extends Stopped {}
 
 class Run {
 	readonly #at: RunAt;
@@ -607,6 +610,7 @@ class Run {
 				onOver: (used) => {
 					this.#used = used;
 				},
+				hungAfter: () => this.#shift.hungAfter,
 				sleep,
 				now,
 			});
@@ -689,6 +693,13 @@ class Run {
 		return !this.#isUnderWay(plan);
 	}
 
+	/** Why the new session of `plan` does not start in this night: the developer set a share of
+	    the week, and it is used. Null for one that is under way already. */
+	#fullWeek(plan: Plan): string | null {
+		if (this.#shift.night === null || plan.kind !== "agent") return null;
+		return this.#isUnderWay(plan) ? null : this.#week.nightStop();
+	}
+
 	/** Waits before the step `plan` while the week leaves no place for it. True when it
 	    waited: what comes next may have changed. A stop when Ctrl+C ended the wait. */
 	#waitForWeek(plan: Plan): boolean | CommandResult {
@@ -710,7 +721,7 @@ class Run {
 	/** Why the run stops at the limit of `step`, and how to go on. */
 	#limitStop(step: Step, why: string, limited: Limited): Stopped {
 		const after = `Run ${this.#goOn.words} again after that to start the step anew${goOnOf(step, limited)}`;
-		return new Stopped(`${why}. ${after}`, limited.detail);
+		return new AtLimit(`${why}. ${after}`, limited.detail);
 	}
 
 	/** The stop when Ctrl+C ended the wait for the limit of `step`. */
@@ -825,7 +836,8 @@ class Run {
 			key,
 			look: `the session ended with "${plain(text)}". To answer it: ${answerWith(step)}`,
 		};
-		return null;
+		const hung = this.#shift.hungText(id, ending.hung);
+		return hung === null ? null : this.#turn({ ...step, turn: turn + 1 }, hung);
 	}
 
 	/** Starts the turn `given` with `prompt`, which brings `brought`, and follows it. */
@@ -1094,6 +1106,9 @@ class Run {
 		if (plan.kind === "person") return this.#askPerson(plan);
 		const why = this.#stuckAt(plan);
 		if (why !== null) return this.#stop("nothing-changed", plan, why);
+		const full = this.#fullWeek(plan);
+		if (full !== null)
+			return this.#stop("week", plan, `the night starts nothing new: ${full}`);
 		const ran = this.#steps.length;
 		const most = this.#shift.night === null ? MAX_STEPS : NIGHT_STEPS;
 		if (ran < (this.#call.maxSteps ?? most)) return null;
@@ -1270,10 +1285,11 @@ class Run {
 	#hasWaited(cut: Stopped | null): boolean {
 		const step = this.#log.newest()?.step;
 		if (cut === null || step === undefined) return false;
-		if (!this.#shift.brokeOff()) return false;
+		const wait = this.#shift.brokeOff(cut.message);
+		if (wait === null) return false;
 		const why = plain(cut.message).replace(/; run odin run .*$/, "");
-		this.#say(step, `${why}; the night tries again in 10 min`);
-		return this.#waitUntil(this.#at.now() + BROKEN_WAIT_MS);
+		this.#say(step, `${why}; the night tries again in ${tookText(wait)}`);
+		return this.#waitUntil(this.#at.now() + wait);
 	}
 
 	/** Does the step `plan` when the week leaves a place for it. After a wait it does
@@ -1335,7 +1351,9 @@ class Run {
 			if (!(error instanceof Stopped)) throw error;
 			if (this.#from !== null)
 				this.#at.say(this.#named(`STOP: ${error.message}`));
-			throw new Stopped(error.message, [...lock.diagnostics, ...error.detail]);
+			// The same error, since what kind it is decides whether another feature goes on.
+			const detail = [...lock.diagnostics, ...error.detail];
+			throw Object.assign(error, { detail });
 		} finally {
 			lock.release();
 		}
@@ -1415,7 +1433,8 @@ const withOthers = (run: Run, others: () => void): CommandResult => {
 		return stop;
 	} catch (error) {
 		// One that cannot go on for a fault of its own holds up no other.
-		if (error instanceof Stopped && !(error instanceof Unsure)) others();
+		const isOwn = !(error instanceof Unsure || error instanceof AtLimit);
+		if (error instanceof Stopped && isOwn) others();
 		throw error;
 	}
 };
@@ -1476,6 +1495,7 @@ const RUN_SCHEMA = schema.object({
 		"kept",
 		"nothing-changed",
 		"max-steps",
+		"week",
 		"interrupted",
 		"dry-run",
 		"overlap",
