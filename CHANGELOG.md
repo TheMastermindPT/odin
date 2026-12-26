@@ -4,6 +4,10 @@ All notable changes to Odin are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A pull request body names no folder of your computer** (odin#122). `/odin:pr` put the full path of every cycle log under `## Cycle metrics`, with the user name of the computer and the names of other worktrees. The body now says how many logs were read, and a report given by its full path is named from the repository on. A body that was sent before still holds the paths: edit it on GitHub, and mind that the edit history keeps them.
+
 ## [0.4.1] - 2026-12-25
 
 ### Added

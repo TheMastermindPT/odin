@@ -8,14 +8,16 @@
 // stdout. Sections, in order: Summary (marker), Evidence (only with `--evidence`: the
 // `odin evidence` card file's content), Lane, Slices, Fix commits, Reviews, Validation,
 // Cycle metrics, Open decisions (marker). Without `--evidence` the body is what it was
-// before the flag existed. A bad call or broken input (an evidence card that cannot be
+// before the flag existed. The body is read by others, so it names no folder of this
+// computer: the cycle logs are counted, and a file is named from the checkout on. A bad call or broken input (an evidence card that cannot be
 // read or is empty among them) prints `pr-summary: broken: <detail>` on stderr, nothing
 // on stdout, exit 2 — never a partial body (degrade-distinguishes-broken). Slice and
 // fix commits are told apart by commit-marks.mjs, the reading `odin evidence` shares.
 //
 // Importable: runCli.
 
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { basename, isAbsolute, relative } from "node:path";
 import { commitsSince, evidenceOf, git, reviewOf } from "./commit-marks.mjs";
 import { runCli as cycleReader, readCommonDir } from "./cycles.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
@@ -111,13 +113,21 @@ function laneLines(fm) {
 	return [`lane: ${lane}`, `why: ${why}`];
 }
 
+/** How the body names the file at `path`, for readers on other computers: from `cwd` on,
+    or only its name when it lies elsewhere. */
+function shownPath(path, cwd) {
+	const from = realpathSync.native(cwd);
+	const rel = relative(from, realpathSync.native(path)).replaceAll("\\", "/");
+	return isAbsolute(rel) || rel.startsWith("../") ? basename(path) : rel;
+}
+
 /** `- <path>: <field> <value>` per file; throws when a file lacks the field. */
-function outcomeLines(kind, paths, field) {
+function outcomeLines(kind, paths, field, cwd) {
 	return paths.map((path) => {
 		const fm = parseFrontmatter(readText(kind, path));
 		if (!Object.hasOwn(fm, field) || fm[field] === "")
 			throw new Error(`${kind} ${path} has no ${field}`);
-		return `- ${path}: ${field} ${fm[field]}`;
+		return `- ${shownPath(path, cwd)}: ${field} ${fm[field]}`;
 	});
 }
 
@@ -135,6 +145,7 @@ function cycleLines(cwd, branch) {
 		const out = cycleReader(
 			branch === undefined ? [] : ["--branch", branch],
 			cwd,
+			true,
 		);
 		return out.split("\n").filter(Boolean);
 	} catch (err) {
@@ -152,8 +163,13 @@ export function runCli(argv, cwd) {
 	const marked = commits.map((c) => ({ ...c, review: reviewOf(c) }));
 	const fixes = marked.filter((c) => c.review !== null);
 	const slices = marked.filter((c) => c.review === null);
-	const reviews = outcomeLines("review", opts.reviews, "merge_status");
-	const validations = outcomeLines("validation", opts.validations, "verdict");
+	const reviews = outcomeLines("review", opts.reviews, "merge_status", cwd);
+	const validations = outcomeLines(
+		"validation",
+		opts.validations,
+		"verdict",
+		cwd,
+	);
 	const cycles = cycleLines(cwd, opts.branch);
 	const evidence = evidenceSections(opts.evidence);
 	const sections = [
