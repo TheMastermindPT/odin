@@ -21,8 +21,10 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultLabel } from "../src/queue-command.ts";
-import { timeLimitOf } from "../src/queue-limit.ts";
+import { nightLimit, timeLimitOf } from "../src/queue-limit.ts";
 import { isHolding, Queue, releaseSlot } from "../src/queue-slots.ts";
+import { nightOn } from "./helpers/run-window.mjs";
+import { ignoredOdinRepo } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ODIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
@@ -643,6 +645,8 @@ describe("odin queue, run for real", () => {
 
 	it("a command has two hours in a session of the night, and no limit by day", () => {
 		const dir = temp();
+		// The suite itself may run in a session of the night.
+		vi.stubEnv("ODIN_RUN", "");
 		expect(timeLimitOf(undefined, dir)).toBe(null);
 		vi.stubEnv("ODIN_RUN", "1");
 		vi.stubEnv("ODIN_RUN_NIGHT", "1");
@@ -650,6 +654,13 @@ describe("odin queue, run for real", () => {
 		expect(timeLimitOf("0", dir)).toBe(null);
 		expect(timeLimitOf("5", dir)).toBe(5 * 60_000);
 		vi.unstubAllEnvs();
+	});
+
+	it("the suite that odin run starts has two hours while the night is on, and no limit by day", () => {
+		const repo = ignoredOdinRepo(temp());
+		expect(nightLimit(repo)).toEqual([]);
+		nightOn(repo);
+		expect(nightLimit(repo)).toEqual(["--time-limit", "120"]);
 	});
 
 	it(
