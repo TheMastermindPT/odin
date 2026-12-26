@@ -115,8 +115,12 @@ export type RunConfig = {
 };
 
 /** `.odin/config.json` "night": the time of the day from which Claude offers the night
-    (`23:00`), or null for no offer. */
-export type NightConfig = { readonly offer_from: string | null };
+    (`23:00`), or null for no offer; and how many slices it builds beyond what the developer
+    approved, one on the other. */
+export type NightConfig = {
+	readonly offer_from: string | null;
+	readonly max_trials: number;
+};
 
 export type GuidanceMode = "inline" | "shadow";
 

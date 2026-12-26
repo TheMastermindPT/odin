@@ -1,5 +1,6 @@
-// tests/odin-config-night.test.mjs: `night.offer_from` of .odin/config.json, the hour after
-// which Claude may offer the night (hooks/offer-night.mjs), as the parser reads it. The
+// tests/odin-config-night.test.mjs: `night` of .odin/config.json, the hour after which
+// Claude may offer the night (hooks/offer-night.mjs) and how many trials it builds
+// (src/run-trial.ts), as the parser reads it. The
 // other keys are in odin-config.test.mjs.
 
 import { describe, expect, it } from "vitest";
@@ -10,10 +11,21 @@ describe("parseOdinConfig night", () => {
 
 	it("offers nothing when left out, else from a time of the day", () => {
 		for (const text of ['{"version":1}', withNight(null), withNight({})])
-			expect(parseOdinConfig(text).night).toEqual({ offer_from: null });
+			expect(parseOdinConfig(text).night).toEqual({
+				offer_from: null,
+				max_trials: 3,
+			});
 		for (const offer_from of ["23:00", "00:00", "7:05"])
-			expect(parseOdinConfig(withNight({ offer_from })).night).toEqual({
+			expect(parseOdinConfig(withNight({ offer_from })).night).toMatchObject({
 				offer_from,
+			});
+	});
+
+	it("builds up to three trials when left out, else from none to nine", () => {
+		for (const max_trials of [0, 1, 9])
+			expect(parseOdinConfig(withNight({ max_trials })).night).toEqual({
+				offer_from: null,
+				max_trials,
 			});
 	});
 
@@ -22,10 +34,16 @@ describe("parseOdinConfig night", () => {
 			withNight({ offer_from: value }),
 			`night.offer_from must be a time from 00:00 to 23:59, got ${JSON.stringify(value)}`,
 		]),
+		...[-1, 10, 1.5, "3", null].map((value) => [
+			withNight({ max_trials: value }),
+			`night.max_trials must be a whole number from 0 to 9, got ${JSON.stringify(value)}`,
+		]),
 		[withNight([]), "night must be an object"],
 		[withNight({ from: "23:00" }), 'night: unknown key "from"'],
 	])("%s is an error that says so", (text, problem) => {
 		expect(() => parseOdinConfig(text)).toThrow(problem);
-		expect(() => parseOdinConfig(text)).toThrow('{"offer_from":"23:00"}');
+		expect(() => parseOdinConfig(text)).toThrow(
+			'{"offer_from":"23:00","max_trials":3}',
+		);
 	});
 });

@@ -34,6 +34,7 @@ const CLEAN = {
 	concerns: 0,
 	suggestions: 0,
 	needs_run: 0,
+	open_choices: 0,
 	lines: packet.lines,
 	last: LAST,
 	result: "read",
@@ -73,6 +74,14 @@ describe("the result line", () => {
 			);
 		},
 	);
+
+	it("a line that does not say how many choices are open is read, and tells no number", () => {
+		const of = (openChoices) =>
+			reviewReport(resultLine(packet, { openChoices }));
+		expect(of(null)).toEqual({ ...CLEAN, open_choices: null });
+		expect(of(2)).toEqual({ ...CLEAN, open_choices: 2 });
+		expect(of("some")).toMatchObject({ result: "no-result-line" });
+	});
 
 	it("may stand in backticks or a fence", () => {
 		const line = resultLine(packet);

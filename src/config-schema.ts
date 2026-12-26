@@ -154,8 +154,11 @@ const SUITE = closed("suite", SUITE_KEYS, {
 const MUTATION = closed("mutation", MUTATION_KEYS, {
 	command: orNull(schema.array(text())),
 });
-// The shape of a time of the day is the parser's alone.
-const NIGHT = closed("night", NIGHT_KEYS, { offer_from: text() });
+// The shape of a time of the day and the range of the number are the parser's alone.
+const NIGHT = closed("night", NIGHT_KEYS, {
+	offer_from: text(),
+	max_trials: integer(),
+});
 // The ranges of these numbers are the parser's alone.
 const WEEKLY_STEP = closed(
 	"run.weekly_limit.steps[]",

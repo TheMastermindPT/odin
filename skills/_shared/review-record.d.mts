@@ -41,6 +41,9 @@ export type ReviewLine = {
 	readonly concerns: number;
 	readonly suggestions: number;
 	readonly needs_run: number;
+	/** The product choices that the contract leaves open; null or left out when the
+	    reviewer did not say. */
+	readonly open_choices?: number | null;
 };
 
 /** What cannot be read, why, and the latest time (ms) it can be of. */

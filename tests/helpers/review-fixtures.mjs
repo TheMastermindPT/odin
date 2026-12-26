@@ -38,9 +38,12 @@ export const resultLine = (
 		concerns = 0,
 		suggestions = 0,
 		needsRun = 0,
+		openChoices = 0,
 	} = {},
-) =>
-	`odin-review: mode=${mode} candidate=${commit} inspection=${inspection} blockers=${blockers} concerns=${concerns} suggestions=${suggestions} needs-run=${needsRun} packet=${sha} lines=${lines} last="${last}"`;
+) => {
+	const open = openChoices === null ? "" : ` open-choices=${openChoices}`;
+	return `odin-review: mode=${mode} candidate=${commit} inspection=${inspection} blockers=${blockers} concerns=${concerns} suggestions=${suggestions} needs-run=${needsRun}${open} packet=${sha} lines=${lines} last="${last}"`;
+};
 
 /** A report on `packet`: its usual parts, `prose` among them, and its result line. */
 export const reportOf = (

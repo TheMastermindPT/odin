@@ -94,12 +94,13 @@ An empty table is a no-findings marker only after completed inspection of the st
 End the report with exactly one line of this form, with nothing after it. A program reads this line and nothing else to learn the result. When it is missing, written twice or in another form, the review does not count:
 
 ```text
-odin-review: mode=candidate candidate=<commit> inspection=complete blockers=0 concerns=1 suggestions=0 needs-run=0 packet=<sha256> lines=<n> last="<last line>"
+odin-review: mode=candidate candidate=<commit> inspection=complete blockers=0 concerns=1 suggestions=0 needs-run=0 open-choices=0 packet=<sha256> lines=<n> last="<last line>"
 ```
 
 - `mode`: `intent` or `candidate`. `candidate`: the full 40-character commit under review, or `none` in intent mode.
 - `inspection`: `complete`, `incomplete`, `unavailable` or `broken`, one word.
 - `blockers`, `concerns`, `suggestions`: the rows of your table by severity. `needs-run`: your `needs-run:` lines.
+- `open-choices`: in intent mode, how many product choices the brief leaves open; `0` in candidate mode. A product choice is a result that a user gets or sees, where the brief allows two and names neither. Name each one in a line `open-choice: <what is open> - <the results it allows>`. Open: "an old file that no longer parses: skipped, or the import stops?"; "the list is shown in some order, and none is named". Not open: how the code does it, a name in the code, the exact words of a message, and what another line of the brief or the behavior of today settles. At night the next slice is built on this one only when every reviewer writes `0`.
 - `packet`: the `packet_sha256` as given. `lines`: what `wc -l` prints for the packet. `last`: the packet's last line that has a letter or a digit, whole. For a packet given inline: `packet=none lines=0 last=""`.
 
 Count here every row and every `needs-run:` line above: a `blocker` row or a `needs-run:` line against a count of `0` contradicts this line, and the review does not count. A finding told only in prose is not seen, so give each one its row.

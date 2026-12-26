@@ -4,9 +4,12 @@
 // artifact-coverage-reviewer.md, **The result line**):
 //
 //   odin-review: mode=... candidate=... inspection=... blockers=... concerns=...
-//   suggestions=... needs-run=... packet=... lines=... last="..."     (on one line)
+//   suggestions=... needs-run=... open-choices=... packet=... lines=... last="..."
+//                                                                       (on one line)
 //
-// None, two, a malformed one or text after it is `no-result-line`.
+// None, two, a malformed one or text after it is `no-result-line`. `open-choices` counts
+// the product choices that the contract leaves open. A line without it, as older reviewers
+// wrote, gives null: not known, so nobody takes it for none.
 //
 // The rest of the report can only contradict that line, and only by a blocker or a
 // `needs-run:` line in the form those agent files give (SHAPES), against a count of 0: the
@@ -57,7 +60,7 @@ const RESULT = new RegExp(
 		"candidate=([0-9a-f]{40}|none)",
 		"inspection=(complete|incomplete|unavailable|broken)",
 		"blockers=(\\d{1,4}) concerns=(\\d{1,4}) suggestions=(\\d{1,4})",
-		"needs-run=(\\d{1,4}) packet=([0-9a-f]{64}|none)",
+		"needs-run=(\\d{1,4})(?: open-choices=(\\d{1,4}))? packet=([0-9a-f]{64}|none)",
 		'lines=(\\d{1,7}) last="(.*)"$',
 	].join(" "),
 );
@@ -77,8 +80,8 @@ const resultLine = (lines) => {
 	);
 	if (!isOne || found === null) return null;
 	const [, mode, candidate, inspection, ...rest] = found;
-	const [blockers, concerns, suggestions, needs_run, packet, count, last] =
-		rest;
+	const [blockers, concerns, suggestions, needs_run, open, ...read] = rest;
+	const [packet, count, last] = read;
 	return {
 		mode,
 		candidate: orNull(candidate),
@@ -88,6 +91,7 @@ const resultLine = (lines) => {
 		concerns: Number(concerns),
 		suggestions: Number(suggestions),
 		needs_run: Number(needs_run),
+		open_choices: open === undefined ? null : Number(open),
 		lines: Number(count),
 		last,
 	};
@@ -102,6 +106,7 @@ const NO_LINE = {
 	concerns: 0,
 	suggestions: 0,
 	needs_run: 0,
+	open_choices: null,
 	lines: 0,
 	last: "",
 };
