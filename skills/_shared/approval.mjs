@@ -84,6 +84,7 @@ import { cycleShardId } from "./cycles.mjs";
 import { isMain } from "./is-main.mjs";
 import { chainOf } from "./kept-answer.mjs";
 import { foundPath } from "./main-checkout.mjs";
+import { isNightSession } from "./night-own.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import {
 	parentRootsOf,
@@ -476,8 +477,9 @@ const keptOnly = (found, { kind }) => {
     `<git-dir>/odin/last-answer.json`; else `{ provenance: null, note }` with why, and
     `isRefused` when nothing may be recorded until the developer is asked again. For an
     acceptance `isIn(commits)` says whether one of `commits` holds the accepted one
-    (answer-scope.mjs); without it none does. With `onlyKept` nothing may be recorded
-    unless that answer is one that `odin run` kept for just this file (src/night-own.ts).
+    (answer-scope.mjs); without it none does. In a session of the night nothing may be
+    recorded unless that answer is one that `odin run` kept for just this file
+    (night-own.mjs).
     `options` sets `now` (ms) and `windowMs` for tests. */
 export const provenanceFor = (artifact, root, options = {}) => {
 	const {
@@ -485,8 +487,8 @@ export const provenanceFor = (artifact, root, options = {}) => {
 		now = Date.now(),
 		windowMs = ANSWER_WINDOW_MS,
 		isIn = () => false,
-		onlyKept = false,
 	} = options;
+	const onlyKept = isNightSession(artifact, root);
 	const about = { artifact, kind, isIn, onlyKept };
 	const judged = answerFor(about, root, { now, windowMs });
 	const found = onlyKept ? keptOnly(judged, about) : judged;

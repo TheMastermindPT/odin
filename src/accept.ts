@@ -61,7 +61,6 @@ import {
 } from "./contract.ts";
 import { type Missing, short, Unsure } from "./next-state.ts";
 import { acceptNext } from "./next-step.ts";
-import { isNightSession } from "./night-own.ts";
 import { nextOfFeature } from "./status-read.ts";
 import { UNPROVEN } from "./status-schema.ts";
 
@@ -301,7 +300,6 @@ const decided = (
 			evidence,
 			...waived,
 			unproven: gapOf(place.kept, waived?.unproven),
-			onlyKept: isNightSession(sliceFile, cwd),
 		}),
 	);
 };

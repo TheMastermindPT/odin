@@ -1,12 +1,16 @@
 // tests/night-own.test.mjs: what a session of `odin run` may record while the night is on
-// (src/night-own.ts, skills/_shared/approval.mjs `onlyKept`). The rule behind every case:
+// (skills/_shared/night-own.mjs). The rule behind every case:
 // only an answer that `odin run` kept for exactly this file, and for an acceptance this
 // commit, is a yes there. The folder of the call, its hour and the words of another answer
 // change nothing.
 
+import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
+import { recordApproval } from "../skills/_shared/approval.mjs";
 import { stateFile } from "../skills/_shared/night.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { answer, recordsIn } from "./helpers/accept-fixtures.mjs";
@@ -27,6 +31,9 @@ import {
 } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
+const HELPER = fileURLToPath(
+	new URL("../skills/_shared/approval.mjs", import.meta.url),
+);
 const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-night-own-");
 beforeEach(() => vi.stubEnv("ODIN_RUN", "1"));
@@ -139,6 +146,27 @@ describe("a session of odin run at night records no yes", () => {
 				expect.soft(approve(w, cwd).exitCode).not.toBe(0);
 				expect.soft(accept(w, cwd).exitCode).not.toBe(0);
 			}
+			nothingKept(w);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"through the helper scripts, which odin approve and odin accept share",
+		() => {
+			const w = proven();
+			const call = spawnSync(
+				process.execPath,
+				[HELPER, "record", w.s2, "--slice", "s2-v1"],
+				{ cwd: w.dir, encoding: "utf-8" },
+			);
+			expect.soft(call.status, call.stderr).not.toBe(0);
+			for (const result of [
+				recordApproval(w.s2, ["s2-v1"], w.dir),
+				recordAcceptance(w.s1, w.Y, w.dir),
+				recordAcceptance(w.s1, w.Y, w.dir, { evidence: ".gitignore:1" }),
+			])
+				expect.soft(result.decision).not.toBe("recorded");
 			nothingKept(w);
 		},
 		TIMEOUT,

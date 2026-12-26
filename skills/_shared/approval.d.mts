@@ -49,8 +49,6 @@ export declare const recordApproval: (
 	clock?: {
 		readonly now?: number;
 		readonly windowMs?: number;
-		/** Only an answer that `odin run` kept for this file counts (src/night-own.ts). */
-		readonly onlyKept?: boolean;
 	},
 ) => ApprovalResult;
 export declare const approvalFile: (file: string, cwd?: string) => string;

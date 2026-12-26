@@ -1,7 +1,8 @@
-// night-own.ts: whether a call comes from a session of `odin run` (ODIN_RUN=1) that works in
-// the night. `odin approve record` and `odin accept` then take only an answer that `odin
-// run --answer-to` kept for this very file, and for an acceptance this commit
-// (skills/_shared/approval.mjs `onlyKept`). Any other answer may be to any question.
+// night-own.mjs: whether a call comes from a session of `odin run` (ODIN_RUN=1) that works in
+// the night. An approval or an acceptance is then recorded only on an answer that `odin
+// run --answer-to` kept for this very file, and for an acceptance this commit. Any other
+// answer may be to any question. The two writers ask here themselves (approval.mjs
+// provenanceFor, acceptance.mjs), so no caller can leave the rule out.
 // It is night for such a call when
 //   its turn began in the night (ODIN_RUN_NIGHT=1, run-host.ts), whatever the hour is now;
 //   a night is on in the repository of the call or in that of the file, so that the folder
@@ -13,10 +14,9 @@
 // Importable: isNightSession.
 
 import { dirname } from "node:path";
-import { nightAround, nightHome } from "../skills/_shared/night.mjs";
-import type { AbsPath } from "./packet-types.ts";
+import { nightAround, nightHome } from "./night.mjs";
 
-const isNightAt = (folder: AbsPath): boolean => {
+const isNightAt = (folder) => {
 	const { common } = nightHome(folder);
 	if (common === undefined) return false;
 	const { on, problem } = nightAround(common);
@@ -24,6 +24,6 @@ const isNightAt = (folder: AbsPath): boolean => {
 };
 
 /** Whether a session of `odin run` calls from `cwd` about `file` in the night. */
-export const isNightSession = (file: AbsPath, cwd: AbsPath): boolean =>
+export const isNightSession = (file, cwd) =>
 	process.env.ODIN_RUN === "1" &&
 	(process.env.ODIN_RUN_NIGHT === "1" || [dirname(file), cwd].some(isNightAt));

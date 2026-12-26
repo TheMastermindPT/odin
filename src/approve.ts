@@ -6,7 +6,7 @@
 // call (unreadable file, a tampered approved copy, git failing) is exit 2, and so is a
 // record while a product choice of the night waits (night-notes.ts). In the night a session
 // of `odin run` records only on an answer kept for the file, else it is an `ask` too
-// (night-own.ts).
+// (night-own.mjs).
 
 import { dirname } from "node:path";
 import {
@@ -26,7 +26,6 @@ import {
 } from "./contract.ts";
 import { hasChoices } from "./night-choices.ts";
 import { askFor, choiceStop } from "./night-notes.ts";
-import { isNightSession } from "./night-own.ts";
 import { readStatus } from "./status-read.ts";
 
 const USAGE = "odin approve check|record <path> [--slice <id>]...";
@@ -152,10 +151,6 @@ export const approveCommand: Command = {
 			return resultFor(artifact, checkApproval(artifact, cwd));
 		const refusal = choiceRefusal(artifact);
 		if (refusal !== null) throw new Error(refusal);
-		const onlyKept = isNightSession(artifact, cwd);
-		return resultFor(
-			artifact,
-			recordApproval(artifact, slices, cwd, { onlyKept }),
-		);
+		return resultFor(artifact, recordApproval(artifact, slices, cwd));
 	},
 };
