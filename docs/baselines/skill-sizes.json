@@ -43,10 +43,10 @@
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 17760,
+		"skill_md_bytes": 18347,
 		"references_bytes": 0,
-		"total_bytes": 17760,
-		"est_tokens": 4440
+		"total_bytes": 18347,
+		"est_tokens": 4587
 	},
 	{
 		"skill": "diagnose",
@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 22412,
+		"skill_md_bytes": 22675,
 		"references_bytes": 0,
-		"total_bytes": 22412,
-		"est_tokens": 5603
+		"total_bytes": 22675,
+		"est_tokens": 5669
 	},
 	{
 		"skill": "init",
@@ -127,10 +127,10 @@
 	},
 	{
 		"skill": "revise",
-		"skill_md_bytes": 9202,
+		"skill_md_bytes": 9302,
 		"references_bytes": 0,
-		"total_bytes": 9202,
-		"est_tokens": 2301
+		"total_bytes": 9302,
+		"est_tokens": 2326
 	},
 	{
 		"skill": "validate",

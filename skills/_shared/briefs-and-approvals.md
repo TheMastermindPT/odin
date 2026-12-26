@@ -69,6 +69,13 @@ exit 2, any other exit or an error message is a broken check, never a pass.
 An artifact's `content_hash` alone is not proof of code identity or of unchanged
 external references. Verify both when resuming or dispatching a reviewer.
 
+Run `odin approve check` before a first approval too, with the `--slice` options the
+record will get: before it says `ask` it makes the record's own checks, so the developer
+never approves a text that is then refused. Its `warning:` diagnostics refuse nothing:
+settle those about a contract not approved yet before you ask, and leave approved text as
+it is. A fix round's contract (`fix<N>`) only ever warns, so settle its warnings before
+its build.
+
 ## Building On The Approval
 
 The question that approves a slice contract also asks for its build, so the developer

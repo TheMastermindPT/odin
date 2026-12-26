@@ -89,6 +89,7 @@ const BY_ACTION: {
 	issue: () => "/odin:issue",
 	next: () => "odin next",
 	draft: draftNext,
+	"contract-invalid": (target) => `/odin:design ${target}`,
 	approve: (target) =>
 		`none (the developer approves ${target}; then odin approve record ${target})`,
 	"re-approve": (target) =>
