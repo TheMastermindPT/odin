@@ -100,12 +100,33 @@ const contractsOf = (root: AbsPath, { toApprove = [] }: About): Scope => {
 	};
 };
 
-/** What the question adds so that nobody approves a file they were not told about. */
-export const coversText = ({ contracts = {} }: Scope): string => {
+/** The folder that all of `names` are in, with its last slash; "" for none. */
+const folderAbove = (names: readonly string[]): string => {
+	const [first = ""] = names;
+	let end = first.lastIndexOf("/") + 1;
+	while (
+		end > 0 &&
+		!names.every((name) => name.startsWith(first.slice(0, end)))
+	)
+		end = first.lastIndexOf("/", end - 2) + 1;
+	return first.slice(0, end);
+};
+
+/** What the question adds so that nobody approves a file they were not told about, and a
+    shorter way to say it, with the folder once. Both name every file whole. */
+export const coversText = ({ contracts = {} }: Scope): readonly string[] => {
 	const names = Object.keys(contracts).map((path) =>
 		path.slice(path.lastIndexOf("/.odin/") + 1),
 	);
-	return names.length === 0 ? "" : `. A yes covers ${names.join(" and ")}`;
+	if (names.length === 0) return [""];
+	const folder = folderAbove(names);
+	const own = names.map((name) => name.slice(folder.length));
+	return [
+		`. A yes covers ${names.join(" and ")}`,
+		...(names.length > 1 && folder !== ""
+			? [`. A yes covers ${names.length} files in ${folder}: ${own.join(", ")}`]
+			: []),
+	];
 };
 
 /** The slice files that an acceptance is about. */

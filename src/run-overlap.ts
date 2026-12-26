@@ -44,6 +44,7 @@ import {
 } from "./overlap-pairs.ts";
 import { isActive, isOver } from "./overlap-side.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { listed, QUESTION_MAX } from "./question-size.ts";
 import { readAnswerOf } from "./run-answer.ts";
 import { logAt, mainOf, pathsOf } from "./run-fleet.ts";
 import { readJson, writeJson } from "./run-overlap-file.ts";
@@ -155,24 +156,61 @@ const goLines = (pairs: readonly Pair[], own: AbsPath): string[] => {
 	];
 };
 
+/** What the other side of `pair` changes too: with `max`, as many files as fit in so many
+    characters, and how many more. */
+const clashLine = (pair: Pair, own: AbsPath, max = Infinity): string => {
+	const conflict =
+		pair.merge.status === "conflict" ? " (the trial merge conflicts)" : "";
+	const name = otherName(pair, own);
+	const order =
+		pair.result === "depends" ? `, and ${name} waits for this one` : "";
+	const files = listed(flagged(pair), {
+		max,
+		more: (n) => `and ${n} more files`,
+		by: ", ",
+	});
+	return `${name} changes ${files} too${conflict}${order}`;
+};
+
+/** What the lines of the question may take: the rest is for the feature's own name, the
+    choice and where every file is (question-size.ts). */
+const LINES_MAX = QUESTION_MAX - 500;
+
+/** The lines of the question: `lines` when they fit, else shorter ones and where the whole
+    ones are. The id is made of every file (idOf), shown or not. */
+const askedLines = (
+	pairs: readonly Pair[],
+	own: AbsPath,
+	lines: readonly string[],
+): string => {
+	const whole = lines.join("; ");
+	if (whole.length <= LINES_MAX) return whole;
+	const part = Math.floor(LINES_MAX / pairs.length);
+	const cut = pairs.map((pair) => {
+		const words = clashLine(pair, own, 0).length + 2;
+		return clashLine(pair, own, Math.max(part - words, FILES_MIN));
+	});
+	const shown = listed(cut, {
+		max: LINES_MAX,
+		more: (n) => `and so do ${n} more features`,
+	});
+	return `${shown}. This is shortened: odin overlap lists every file`;
+};
+
+/** Room for the words that say how many files there are. */
+const FILES_MIN = 30;
+
 /** The question about `pairs`, and one line per pair. One after the other is recommended
     only when the other feature can be finished first: not when it needs this one. */
 const askOf = (pairs: readonly Pair[], own: AbsPath, id: string): Gate => {
-	const lines = pairs.map((pair) => {
-		const conflict =
-			pair.merge.status === "conflict" ? " (the trial merge conflicts)" : "";
-		const name = otherName(pair, own);
-		const order =
-			pair.result === "depends" ? `, and ${name} waits for this one` : "";
-		return `${name} changes ${flagged(pair).join(", ")} too${conflict}${order}`;
-	});
+	const lines = pairs.map((pair) => clashLine(pair, own));
 	const advice = pairs.some(({ result }) => result === "depends")
 		? ""
 		: " (recommended)";
 	return {
 		kind: "ask",
 		id,
-		question: `${lines.join("; ")}. Run them one after the other${advice}, or start anyway?`,
+		question: `${askedLines(pairs, own, lines)}. Run them one after the other${advice}, or start anyway?`,
 		lines,
 	};
 };

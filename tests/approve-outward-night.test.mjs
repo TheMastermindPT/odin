@@ -486,6 +486,26 @@ describe("the night is on: every other question", () => {
 	);
 
 	it(
+		"a commit after a cd that cannot fail is judged only where it lands, as by day",
+		() => {
+			const w = world();
+			const off = initRepo(`${w.dir}/off`, { odin: true });
+			nightFor(off, 2);
+			const commit = (to) => `cd "${to}"; git commit -m x`;
+			expect(bash(w, commit(w.repo), { cwd: off })).toBeNull();
+			const denied = bash(w, commit(off));
+			expect(denied.decision).toBe("deny");
+			expect(denied.reason).toContain("commit off an approved branch");
+			// One that may fail leaves two places, and one of them is not approved.
+			const unsure = `cd "${w.repo}/none"; git commit -m x`;
+			expect(bash(w, unsure, { cwd: off }).decision).toBe("deny");
+			expect(listed(w.repo)).toEqual([]);
+			expect(listed(off)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"does not touch what the hook lets pass today",
 		() => {
 			const w = world();

@@ -1483,6 +1483,7 @@ export const runFeature = (
 			status: "broken",
 			summary: error.message,
 			diagnostics: error.detail,
+			...(error.next === undefined ? {} : { next: error.next }),
 		};
 	}
 };

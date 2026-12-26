@@ -4,7 +4,7 @@
 		"Feature Folder And Flat Brief Layout": "b5f317a7a0e7748e27ea0bdd5e927d76675246f7aa4f085d7afd18391390717c",
 		"Contract Identity And Approvals": "87f8c005576b48fa7f3e553b59bd41d982fcc745c8336f7dd20e8fb5b5b9fa7f",
 		"Building On The Approval": "2d28b3604a77684e5016941283a07b57f95a62aa98a83759d38550cf4c93b3fd",
-		"Slice Candidate Acceptance": "5ed85214842efc4c14769aa02154beee0c1478c55723b4e2d2a4dda4f5f21cec"
+		"Slice Candidate Acceptance": "40df1fb50e40ac370beb768ca7cbe5a3a40f61391660fcd266241ab5bc323012"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
@@ -29,16 +29,16 @@
 		"Config And Paths In A Linked Worktree": "0d1d58df6baf4dc6d5513231cc0914ef9067e0c4c54e8e1a0c4c2ef4e54aaf99",
 		"Diagnostics, Status, And Decisions": "3720632fde2016a78a08fc9a85b46305583614b263c99eb2747486f5061db281",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
-		"Slice Acceptance": "a35928b731c83dec0f7e0c4c6ffb74baf599d7c036779c2a608a16cf33930a3b",
+		"Slice Acceptance": "ad5455750b7c214636a8ef11a9b2d5fb479ab505bf69d52473dac2c776ced8f8",
 		"Proof Record": "78167b5626fd7eabfb16e3fd60061769a2f12e74667433e39ee35e9248f2f032",
 		"Both Halves Of A Red Proof": "7a2fb15e3923edbc51b6afa4d1a4525de014a610eb3289e5fd74625ff9d4433c",
 		"Several Tests In One Call": "e295ab075950e420db3dd2e6fb09be50b9138069806e2af91843cc4d93e9e776",
 		"Re-proof Links And Follow-Up Runs": "c9a7640f42fba3e4ba6006849db32736bf8e46930a0d019bb7869fec4098a250",
 		"The Developer's Decisions": "6990f9c44b528353a96884937d0ba3cb45373dc27f2d0079ea6cbc693eb483f6",
-		"Next Step": "cb42877631f6d8278c497953cdbf49181fc302306bfd8539c3714f00317819fa",
+		"Next Step": "18d190d7f82d7b790dd98a0c5bd37cbb0794712a996e702a712c831ae6bb7ccd",
 		"Running The Steps": "e34b0ee0288ebfa80e3846b5b22050a12a3aa9756c3f4012f9388bed6b32204f",
 		"Heavy Commands Take Turns": "7b4d824c25ccd78830e5487c8d08523e2e7c9ed3e1e9346b95cbb50e17c95c71",
-		"The Night": "411d9692eaf62d3bd7343379b04c6b46fbd70fb834fd96ebc729bf2ad08e3ba7",
+		"The Night": "e417f2797b2d52e3885f5cd1af19a9e55c1630ca399c002957f38419a6e98cc5",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "0811e2732cff9814ee2d9ea7bb6297a45d0be0877d760f51ec19e2c4c051b7e9"
 	},
