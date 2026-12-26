@@ -84,10 +84,21 @@ const HARMLESS_FORMS = {
 const isHarmlessCommand = ([first], mode) =>
 	HARMLESS[mode].has(spelledName(first, mode));
 
+/** Does PowerShell read what follows as more arguments: the rest of the line after
+    `--%`, or the next line after a comma at the end? */
+const takesMore = (words, mode) =>
+	mode === "ps" &&
+	(words.some((w) => w.value === "--%") || words.at(-1)?.raw.endsWith(","));
+
 /** Does `segment` touch no folder and leave `cd` as it is? A group or a fed input may
     hide what runs, or whether the next command does. */
 function isHarmless({ words, group, stdinRedirect }, mode) {
-	const hides = [group, stdinRedirect, words.length === 0].some(Boolean);
+	const hides = [
+		group,
+		stdinRedirect,
+		words.length === 0,
+		takesMore(words, mode),
+	].some(Boolean);
 	if (hides || words.some((w) => UNSAFE_NAME.test(w.value))) return false;
 	return (
 		isHarmlessCommand(words, mode) ||

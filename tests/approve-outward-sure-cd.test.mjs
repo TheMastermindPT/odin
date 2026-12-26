@@ -330,6 +330,11 @@ describe("a commit that the real shell makes on main", () => {
 				`Set-Location ../wt & ${EMPTY}`,
 				`cd ../wt &\n${EMPTY}`,
 				`cd ../wt && Write-Output x & ${EMPTY}`,
+				`git log --% --format=%h; cd ../wt\n${EMPTY}`,
+				`git status --% -s; cd ../wt\n${EMPTY}`,
+				`echo --% hi; cd ../wt\n${EMPTY}`,
+				`echo a,\ncd ../wt\n${EMPTY}`,
+				`echo "a", # more\ncd ../wt\n${EMPTY}`,
 				`git rev-parse nope && cd ../wt; ${EMPTY}`,
 			];
 			expect.soft(notOnMain("pwsh", cases)).toEqual([]);
