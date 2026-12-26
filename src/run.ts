@@ -1202,7 +1202,8 @@ class Run {
 			if (!(error instanceof Stopped)) throw error;
 			if (this.#from !== null)
 				this.#at.say(this.#named(`STOP: ${error.message}`));
-			throw new Stopped(error.message, [...lock.diagnostics, ...error.detail]);
+			const detail = [...lock.diagnostics, ...error.detail];
+			throw new Stopped(error.message, detail, error.next);
 		} finally {
 			lock.release();
 		}
@@ -1389,6 +1390,7 @@ export const runFeature = (
 			status: "broken",
 			summary: error.message,
 			diagnostics: error.detail,
+			...(error.next === undefined ? {} : { next: error.next }),
 		};
 	}
 };

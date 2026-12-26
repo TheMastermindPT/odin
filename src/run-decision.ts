@@ -54,6 +54,7 @@ import {
 } from "../skills/_shared/interrupted-choice.mjs";
 import { chainOf, withKept } from "../skills/_shared/kept-answer.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { toEnvelope } from "./contract.ts";
 import { nextCommand, nextResult } from "./next.ts";
 import type { AbsPath } from "./packet-types.ts";
@@ -239,9 +240,10 @@ const LEAD_MIN = 160;
     still makes another question. */
 const fitted = (
 	lead: string,
-	covers: readonly string[],
+	scope: Scope,
 	notes: readonly string[],
 ): string => {
+	const covers = coversText(scope);
 	const whole = [`${lead}${covers[0]}`, ...notes].join(" ");
 	if (whole.length <= QUESTION_MAX) return inOrder(whole);
 	const own = oneLine(lead);
@@ -259,8 +261,20 @@ const fitted = (
 	}
 	throw new Stopped(
 		`${cutEnd(own, LEAD_MIN)}: the names of the files that one yes would cover do not fit in one question${files}. Ask for the approval of a few of them at a time: odin approve check <file>, the question, then odin approve record <file>`,
+		[],
+		firstChecks(scope),
 	);
 };
+
+/** How many files the next step names of an approval that covers too many. */
+const FEW = 3;
+
+/** The checks that come before the developer is asked to approve the first few files. */
+const firstChecks = ({ contracts = {} }: Scope): string =>
+	Object.keys(contracts)
+		.slice(0, FEW)
+		.map((path) => shellLine(["odin", "approve", "check", path]))
+		.join("; ");
 
 /** The number at the start of `label` ("2. ..."), or null. */
 const numberOf = (label: string): number | null => {
@@ -277,11 +291,7 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const own = { feature, file: fileOf(root, file), asks };
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
 	const notes = asks === "accept" ? plan.decisionNotes : [];
-	const text = fitted(
-		questionOf(plan, decision, choices),
-		coversText(scope),
-		notes,
-	);
+	const text = fitted(questionOf(plan, decision, choices), scope, notes);
 	return {
 		label,
 		state,

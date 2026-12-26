@@ -48,7 +48,10 @@ const namedBy = (all: readonly Missing[]): Named => {
 		if (about === undefined) return cutEnd(oneLine(name), max);
 		const ids = about.behaviours.map((id) => cutEnd(oneLine(id), max));
 		const own = contracts.size > 1 ? `${about.contract} ` : "";
-		return ids.length === 0 ? "" : `${own}${ids.join(", ")}`;
+		if (ids.length > 0) return `${own}${ids.join(", ")}`;
+		// A proof of no behaviour has the name of its test, or else its own.
+		const title = partsOf(oneLine(about.test ?? "")).title || oneLine(name);
+		return `${own}${cutEnd(title, Math.max(max, NAME_MAX))}`;
 	};
 };
 
@@ -85,10 +88,9 @@ const WITH_FILE = 3;
 const failureLine = (named: Named, one: Missing, limits: Limits): string => {
 	const { title } = partsOf(oneLine(one.about?.test ?? ""));
 	const told = oneLine(one.told ?? "");
+	const isQuoted = title !== "" && one.about?.behaviours.length !== 0;
 	const quoted =
-		title === "" || limits.title === 0
-			? ""
-			: `"${cutEnd(title, limits.title)}"`;
+		isQuoted && limits.title > 0 ? `"${cutEnd(title, limits.title)}"` : "";
 	const who = [named(one, limits.id), quoted].filter(Boolean).join(" ");
 	return told === "" || limits.told === 0
 		? who
@@ -104,7 +106,9 @@ const failureForms = (
 		files.map(({ path, own }) => {
 			const by = limits.told === 0 ? ", " : "; ";
 			const all = own.map((one) => failureLine(named, one, limits));
-			return `in ${cutStart(path, limits.path)}: ${all.join(by)}`;
+			const start =
+				path === NO_FILE ? "" : `in ${cutStart(path, limits.path)}: `;
+			return `${start}${all.join(by)}`;
 		});
 	const [whole = "", ...shorter] = FAILURE_LIMITS.map((limits) =>
 		lines(limits).join("; "),
