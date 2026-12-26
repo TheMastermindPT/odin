@@ -71,6 +71,7 @@ import {
 	withdrawAnswer,
 } from "./run-answer.ts";
 import { answerGiven } from "./run-answer-file.ts";
+import { takeBackText } from "./run-back.ts";
 import { goToBranch } from "./run-branch.ts";
 import { copyGiven, type Where as WorksIn } from "./run-copy.ts";
 import {
@@ -322,6 +323,8 @@ type Brought = {
 	readonly answer: Kept | null;
 	readonly asked: string | null;
 	readonly allowed?: readonly string[];
+	/** Whether it is to take a change of the approved intent back (run-back.ts). */
+	readonly isBack?: true;
 };
 
 const NOTHING: Brought = { answer: null, asked: null };
@@ -844,14 +847,17 @@ class Run {
 		const name = `odin ${label} ${stage}`;
 		const { root } = this.#repo;
 		const load = loadEnv(this.#at.env, { root, features: this.#features });
-		const { answer, allowed } = brought;
+		const { answer, allowed, isBack } = brought;
 		const left = this.#left(given, () =>
 			atStart(root, this.#log.left(), allowed),
 		);
 		const step = { ...given, since: this.#at.now() };
 		const night = this.#shift.rulesFor(given.id);
 		const isNight = this.#shift.night !== null;
-		const at = isNight ? ({ night: true } as const) : {};
+		const at = {
+			...(isNight ? ({ night: true } as const) : {}),
+			...(isBack === true ? ({ back: true } as const) : {}),
+		};
 		this.#log.add({ event: "starting", ...step, answer, ...at, ...left });
 		const as = { name, prompt, lead, language, night, isNight, load };
 		this.#host.start(step, as);
@@ -1222,11 +1228,29 @@ class Run {
 		let stop = this.#orLater(() => this.#takeUp());
 		while (stop === null) {
 			const plan = this.#plan();
+			const back = takeBackText(this.#repo.root, plan, this.#log.newest());
+			if (back !== null && this.#shift.night !== null) {
+				stop = this.#orLater(() => this.#takeBack(back));
+				continue;
+			}
 			stop = this.#stopBefore(plan);
 			if (stop === null && plan.kind !== "person")
 				stop = this.#orLater(() => this.#doInPlace(plan));
 		}
 		return stop;
+	}
+
+	/** Tells the newest session to undo its change of the approved intent (run-back.ts). */
+	#takeBack(text: string): CommandResult | null {
+		const newest = this.#log.newest();
+		if (newest === null) return null;
+		const { step, tried } = newest;
+		this.#say(
+			step,
+			"changed the approved intent: it is told to take that back",
+		);
+		const turn = { ...step, turn: tried + 1 };
+		return this.#turn(turn, text, { ...NOTHING, isBack: true });
 	}
 
 	/** What `act` gives. At night a session that broke off ends the run only the

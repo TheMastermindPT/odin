@@ -3,7 +3,8 @@
 // turn (`turns/`, run-launch.ts), and `steps.jsonl`, whose lines say
 //   starting  this turn of a session is about to start, for this step, in the worktree with
 //             this id (run-place.ts), with the labels of the answer it brings, if any, and
-//             `night` when it was given the rules of the night (run-night.ts);
+//             `night` when it was given the rules of the night (run-night.ts), and `back`
+//             when it is to take a change of the approved intent back (run-back.ts);
 //   ended     it ended this way (`finished`, or why it stopped); `undelivered` when what it
 //             brought never reached Claude; `acted` whether the session used a tool in it;
 //   asked     it ended with these questions to the developer; `aside` when its session left
@@ -58,6 +59,8 @@ export type Newest = {
 	readonly isAside: boolean;
 	/** Whether it was given the rules of the night. */
 	readonly isAtNight: boolean;
+	/** Whether it was told to take back what it changed in an approved intent (run-back.ts). */
+	readonly isBack: boolean;
 	/** The answer it brings to its session, or null. */
 	readonly answer: Kept | null;
 	/** The id of its worktree; null in a log of an earlier version. */
@@ -82,6 +85,7 @@ type Line =
 			readonly event: "starting";
 			readonly answer: Kept | null;
 			readonly night?: true;
+			readonly back?: true;
 	  } & Step &
 			WithLeft)
 	| ({
@@ -209,6 +213,7 @@ const started = (log: Log, line: Read): Log => {
 		isAside: false,
 		answer: answerIn(line.answer),
 		isAtNight: line.night === true,
+		isBack: line.back === true,
 		place: textOr(line.place),
 		tried: Math.max(tried, turn),
 		isReached: true,

@@ -94,7 +94,8 @@ the slice's `## Developer Context`:
 An added line there keeps the approval; run `odin approve check` on the file after it,
 which stamps the file again.
 With that line, implement asks nothing more about the build or about creating that
-branch and worktree. Ask for build authorization when the line is missing, when the
+branch and worktree. A trial of the night never has it, and that is no stop
+(`odin-commands.md`, **The Night**). Ask for build authorization when the line is missing, when the
 slice file or `intent.md` has a later approved copy, when the branch or the worktree is
 another one, or when a commit after the starting commit is not this slice's own. List
 those commits, the ones that change only `.odin/` left out:

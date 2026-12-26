@@ -41,22 +41,42 @@ import { Stopped } from "./run-step.ts";
 /** One turn of a session: its first one is 1. */
 export type Turn = { readonly id: string; readonly turn: number };
 
-const ASKING = [
+/** When a session asks. At night only what the rules of the night leave to the developer
+    is a question, so the words of the day would say the opposite of them. */
+const WHEN = {
+	day: "When a skill tells you to ask the developer, or to use AskUserQuestion, finish what does not depend on the answer, then end your turn with the question as the last line, alone on that line:",
+	night:
+		"The rules of the night below say what you settle yourself where a skill tells you to ask the developer. For what they leave to the developer, finish what does not depend on the answer, then end your turn with the question as the last line, alone on that line:",
+};
+const NEVER = {
+	day: "Never answer for the developer, and never end your turn with a question in any other form.",
+	night:
+		"Never end your turn with a question in any other form, and never say that the developer chose what you took.",
+};
+
+const asking = (at: keyof typeof WHEN): readonly string[] => [
 	"This session was started by odin run. Nobody sees its window, so never wait in it for the developer.",
-	"When a skill tells you to ask the developer, or to use AskUserQuestion, finish what does not depend on the answer, then end your turn with the question as the last line, alone on that line:",
+	WHEN[at],
 	`${QUESTION} {"questions":[{"question":"...","header":"...","multiSelect":false,"options":[{"label":"...","description":"..."}]}]}`,
 	"The JSON is the input of AskUserQuestion, on one line: one to four questions, each with a header of at most 12 characters and two to four options. Each question must be clear on its own. odin run shows it to the developer, and the answer comes as your next message.",
 	"The next command that a closing message names is no question: odin run starts it.",
-	"Never answer for the developer, and never end your turn with a question in any other form.",
+	NEVER[at],
 	"A command that needs a permission is refused at once: find another way, or say in your last message what you could not do and why.",
 	"Stop every background command you started before you end your turn.",
-].join(" ");
+];
+
+/** What a session does when no tech lead answers. */
+const WITHOUT_LEAD = {
+	day: "ask the developer as above and say that the question was for the tech lead",
+	night:
+		"settle it by the rules of the night, and say in your last message that the question was for the tech lead",
+};
 
 /** What a session is told about a question that is not the developer's. */
-const askLead = (lead: Lead): string =>
+const askLead = (lead: Lead, at: keyof typeof WHEN): string =>
 	"name" in lead
-		? `The tech lead of this project is the open session named "${lead.name}". A question that the project gives to the tech lead goes to that session, with SendMessage, before your turn ends: wait for the answer with short foreground sleeps, for ten minutes at most, since none can reach you later. The answer is never the developer's approval. In your last message say what you asked and what was answered. When your message is held, or no answer comes, ask the developer as above and say that the question was for the tech lead.`
-		: `No tech lead's session can be asked now (${lead.why}): ask the developer what the project gives to the tech lead, and say that the question was for the tech lead.`;
+		? `The tech lead of this project is the open session named "${lead.name}". A question that the project gives to the tech lead goes to that session, with SendMessage, before your turn ends: wait for the answer with short foreground sleeps, for ten minutes at most, since none can reach you later. The answer is never the developer's approval. In your last message say what you asked and what was answered. When your message is held, or no answer comes, ${WITHOUT_LEAD[at]}.`
+		: `No tech lead's session can be asked now (${lead.why}): for what the project gives to the tech lead, ${WITHOUT_LEAD[at]}.`;
 
 /** The common ways to push, or to change something on GitHub. */
 const OUTWARD = [
@@ -108,13 +128,15 @@ const speakIn = (language: string): string =>
 	`The developer's language is ${language}: write every question, with its header, labels and descriptions, and every message to the developer in it. Option labels that a skill asks for word for word (\`Accept\`, \`Request changes\`, \`Approve and build\` and the like) stay in English, since only they count as an answer: say in the description, in ${language}, what each one does. Code, documents and commit messages stay as the project has them, and so does the word ${QUESTION}.`;
 
 /** What every turn of a session is told besides its prompt. */
-const tellAll = ({ lead, language, night = null }: Start): string =>
-	[
-		ASKING,
-		askLead(lead),
+const tellAll = ({ lead, language, night = null, isNight }: Start): string => {
+	const at = isNight === true ? "night" : "day";
+	return [
+		...asking(at),
+		askLead(lead, at),
 		...(language === null ? [] : [speakIn(language)]),
 		...(night === null ? [] : [night]),
 	].join(" ");
+};
 
 /** How the session is told all that. At night it is longer than the command line that a
     `claude.cmd` can take on Windows (spawn-tool.mjs), so it goes as the file `told`. */

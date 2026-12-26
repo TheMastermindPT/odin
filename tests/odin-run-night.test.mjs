@@ -61,6 +61,13 @@ describe("a question while the night is on", () => {
 			});
 			const [first, second] = w.claude.calls();
 			expect(first.system).toMatch(/The night is on until \d\d:\d\d/);
+			// Nothing that it is told besides says the opposite.
+			for (const words of [
+				"Never answer for the developer",
+				"ask the developer as above",
+				"tells you to ask the developer, or to use AskUserQuestion, finish",
+			])
+				expect.soft(first.system).not.toContain(words);
 			expect(first.args.join(" ").length).toBeLessThan(6000);
 			expect(second).toMatchObject({ turn: "--resume", id: first.id });
 			expect(second.prompt).toContain("Nobody answered");

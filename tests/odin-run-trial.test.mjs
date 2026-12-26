@@ -5,12 +5,15 @@
 // blocker; and once the developer approves it unchanged, its proofs count, since commit and
 // contract are the same. The real `claude` is never called.
 
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { next, S1, S2, sliceText } from "./helpers/next-fixtures.mjs";
+import { INTENT, next, S1, S2, sliceText } from "./helpers/next-fixtures.mjs";
 import {
 	accept,
 	approveS2 as approve,
 	branchOf,
+	builds,
 	DOC,
 	designs,
 	intentReviews,
@@ -22,7 +25,7 @@ import {
 	waitingWorld,
 } from "./helpers/night-fixtures.mjs";
 import { ROLES } from "./helpers/review-fixtures.mjs";
-import { nightOff, run, turn } from "./helpers/run-window.mjs";
+import { atCall, nightOff, run, turn } from "./helpers/run-window.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -169,6 +172,54 @@ describe("the morning after a trial", () => {
 			const stop = run(w, ["--max-steps", "1"]);
 			expect(stop.said.join("\n")).toContain("preflight");
 			expect(accept(w, S2, w.Z).data.decision).toBe("refused");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a design session of the night that changes the approved intent", () => {
+	const added = (w, fill) => {
+		const path = join(w.main, INTENT);
+		const text = readFileSync(path, "utf-8");
+		const [head] = text.split("## Developer Context");
+		fill(path, text.replace(head, `${head}## Decisions\n\n- D9: new.\n\n`));
+	};
+	const reopens = (w, n) =>
+		atCall(w, n, () => {
+			put(w.main, S2, sliceText(DOC));
+			intentReviews(w);
+			w.intent = readFileSync(join(w.main, INTENT), "utf-8");
+			added(w, (path, text) => writeFileSync(path, text));
+			w.claude.end();
+		});
+
+	it(
+		"is told once what it changed, takes it back, and the night goes on",
+		() => {
+			const w = world();
+			const takesBack = atCall(w, 2, () => {
+				writeFileSync(join(w.main, INTENT), w.intent);
+				w.claude.end();
+			});
+			run(w, [], { during: [reopens(w, 1), takesBack, builds(w, 3)] });
+			const [design, again, work] = w.claude.calls();
+			expect(again).toMatchObject({ turn: "--resume", id: design.id });
+			expect(again.prompt).toContain("intent.md");
+			expect(again.prompt).toContain("D9: new.");
+			expect(work.prompt).toBe(`/odin:implement ${w.main}/${S2}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"when it leaves it so, the feature waits for the developer",
+		() => {
+			const w = world();
+			const stop = run(w, [], { during: [reopens(w, 1), ...turn(w, 2)] });
+			expect(stop.data.state).toBe("re-approve");
+			expect(w.claude.calls()).toHaveLength(2);
+			run(w);
+			expect(w.claude.calls()).toHaveLength(2);
 		},
 		TIMEOUT,
 	);
