@@ -1,10 +1,10 @@
 // night-intro.mjs: what the night does and does not do, in a few lines, and whether this
 // person on this computer has been told. An offer carries it (hooks/offer-night.mjs) until
-// Claude reports with `odin night told` that it was shown; the first `odin night on` prints
-// it; `odin night --help` always does. The note is an empty file in the person's folder
+// Claude reports with `odin night told` that it was shown; `odin night --help` always has it,
+// which `odin night on` says. The note is an empty file in the person's folder
 // (person-dir.mjs). When it cannot be read or written, the introduction comes once more.
 //
-// Importable: INTRO, isIntroduced, noteIntroduced, introduceOnce.
+// Importable: INTRO, isIntroduced, noteIntroduced.
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -36,11 +36,4 @@ export const noteIntroduced = (env, cwd) => {
 		why = error?.code ?? error?.message;
 	}
 	return isIntroduced(env, cwd) ? null : `cannot write ${note} (${why})`;
-};
-
-/** The introduction the first time this person is told, which is noted, else no line. */
-export const introduceOnce = (env, cwd) => {
-	if (isIntroduced(env, cwd)) return [];
-	noteIntroduced(env, cwd);
-	return INTRO;
 };

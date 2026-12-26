@@ -3,9 +3,18 @@
 // why it will not. The rule behind every case: the answer is that of the run itself, and
 // nothing is started or written to find it. The real `claude` is never called.
 
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, readFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { realPosix } from "../skills/_shared/real-path.mjs";
 import { runCli } from "../src/cli.ts";
-import { approved, S2, sliceText } from "./helpers/next-fixtures.mjs";
+import {
+	approved,
+	intentText,
+	S2,
+	sliceText,
+} from "./helpers/next-fixtures.mjs";
 import {
 	accept,
 	branchOf,
@@ -34,7 +43,42 @@ const nightOn = (w, args = [], cwd = w.main) => {
 	return text;
 };
 const lineOf = (text, slug = "alpha") =>
-	text.split("\n").find((line) => line.startsWith(`- ${slug} `)) ?? text;
+	text.split("\n").find((line) => line.startsWith(`- ${slug}: `)) ?? text;
+
+/** The shells of this computer: each with the call that runs the script `file`. */
+const shells = () => {
+	const isWindows = process.platform === "win32";
+	const core = execFileSync("git", ["--exec-path"], { encoding: "utf-8" });
+	const bash = isWindows
+		? join(core.trim(), "../../../bin/bash.exe")
+		: "/bin/bash";
+	const powershell = isWindows
+		? [["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]]
+		: [];
+	return [[bash], ...powershell];
+};
+
+/** What a call of `odin` was given when `command` is pasted in `shell` at `cwd`. */
+const pasted = ([program, ...flags], { command, cwd }) => {
+	const bin = temp();
+	const got = `${bin}/got.json`;
+	const stub = `require("node:fs").writeFileSync(${JSON.stringify(got)}, JSON.stringify({ cwd: process.cwd(), args: process.argv.slice(2) }));`;
+	put(bin, "stub.cjs", stub);
+	put(bin, "odin.cmd", '@node "%~dp0stub.cjs" %*\r\n');
+	const sh = put(bin, "odin", `#!/bin/sh\nexec node "${bin}/stub.cjs" "$@"\n`);
+	chmodSync(sh, 0o755);
+	const file = put(bin, "paste.ps1", `${command}\n`);
+	const key = Object.keys(process.env).find((k) => /^path$/i.test(k));
+	const env = {
+		...process.env,
+		[key]: `${bin}${delimiter}${process.env[key]}`,
+	};
+	const res = spawnSync(program, [...flags, file], {
+		...{ cwd, env, encoding: "utf-8" },
+	});
+	expect(res.status, `${program}: ${res.stderr}`).toBe(0);
+	return JSON.parse(readFileSync(got, "utf-8"));
+};
 
 describe("a feature that goes on", () => {
 	it(
@@ -45,10 +89,11 @@ describe("a feature that goes on", () => {
 			approved(w.main, S2, sliceText(doc), ["s2-v1"]);
 			const text = nightOn(w);
 			expect(lineOf(text)).toMatch(
-				/^- alpha \(.*linked\): goes on with s2 .*: 1 approved slice, then no trial/,
+				/^- alpha: goes on with s2 .*: 1 approved slice, then no trial/,
 			);
-			expect(lineOf(text)).toContain(`odin run --worktree="${w.dir}"`);
-			expect(text).toContain("Nothing moves until odin run is started");
+			// The command has a line of its own, and nothing else is on it.
+			expect(text.split("\n")).toContain(`odin run --worktree="${w.dir}"`);
+			expect(text).toContain("Nothing moves until you start it");
 			expect(w.claude.calls()).toEqual([]);
 		},
 		TIMEOUT,
@@ -58,13 +103,67 @@ describe("a feature that goes on", () => {
 		"counts what the plan names after the approved slices as trials, also for a night that starts later",
 		() => {
 			const w = evening();
-			const line = lineOf(nightOn(w, ["--from", soon()], w.dir));
-			expect(line).toMatch(
+			const text = nightOn(w, ["--from", soon()], w.dir);
+			expect(lineOf(text)).toMatch(
 				/goes on with s2 .*: no approved slice, then 1 trial/,
 			);
 			// From its own folder the command needs no path.
-			expect(line).toMatch(/start: odin run$/);
+			expect(text.split("\n")).toContain("odin run");
 			expect(branchOf(w.dir)).toBe("feat/s1");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"starts by its command, pasted as it is, from the main checkout and from another worktree",
+		() => {
+			const w = waitingWorld(`${temp()}/a b`, { night: false });
+			for (const cwd of [w.main, w.other]) {
+				const { text } = runCli(["night", "on", "--get", "data"], { cwd });
+				const { outlook } = JSON.parse(text);
+				const { start } = outlook.find((one) => one.feature === "alpha");
+				for (const shell of shells()) {
+					const { cwd: from, args } = pasted(shell, { command: start, cwd });
+					expect(realPosix(from)).toBe(realPosix(w.main));
+					expect(args).toEqual(["run", `--worktree=${w.dir}`]);
+				}
+			}
+			const { data } = run(w, [`--worktree=${w.dir}`, "--dry-run"], {
+				dir: w.main,
+			});
+			expect(data.stopped).toBe("dry-run");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"but waits when no more may run at once, which is said beside the others",
+		() => {
+			const w = evening();
+			const night = ["feat/beta", "feat/other", "beta"];
+			const [branch, build, slug] = night;
+			const at = `.odin/artifacts/features/${slug}`;
+			approved(w.main, `${at}/intent.md`, intentText({ branch }), ["alpha"]);
+			const own = { contracts: ["b-v1"], branch, buildBranch: build };
+			const text = sliceText(own).replace("src/a.mjs", "src/b.mjs");
+			approved(w.main, `${at}/slices/01-b1.md`, text, ["b-v1"]);
+			const config = (max_features) =>
+				put(
+					w.main,
+					".odin/config.json",
+					JSON.stringify({ version: 1, run: { max_features } }),
+				);
+			config(1);
+			const one = nightOn(w);
+			expect(lineOf(one)).toMatch(/goes on/);
+			expect(lineOf(one, "beta")).toMatch(
+				/does not go on: it could go on, but only 1 may run at once \(run\.max_features/,
+			);
+			expect(one.match(/^odin run/gm)).toHaveLength(1);
+			config(2);
+			const both = nightOn(w);
+			expect(both.match(/^odin run/gm)).toHaveLength(2);
+			expect(both).toContain("start each of these");
 		},
 		TIMEOUT,
 	);

@@ -14,9 +14,9 @@
 // and `off` brings back the normal questions.
 //
 // `later` is the answer "Later" to the offer of the night (hooks/offer-night.mjs), or what
-// Claude runs when it is not sure that the developer is there. The first `on` of this person
-// on this computer prints the introduction (night-intro.mjs), unless `told` reported that an
-// offer showed it.
+// Claude runs when it is not sure that the developer is there. `told` reports that an
+// offer showed the introduction (night-intro.mjs); `--help` always has it. `on` says only
+// what tonight is about: until when, what moves, what to start, and what stands in the way.
 //
 // `list` runs nothing. Exit 0; 1 when a file of the night cannot be read, which is named; 2
 // for a call that cannot run. Each call prints plain text; `--get` gives the data.
@@ -35,11 +35,7 @@ import {
 	stateFile,
 	stateText,
 } from "../skills/_shared/night.mjs";
-import {
-	INTRO,
-	introduceOnce,
-	noteIntroduced,
-} from "../skills/_shared/night-intro.mjs";
+import { INTRO, noteIntroduced } from "../skills/_shared/night-intro.mjs";
 import {
 	offerFile,
 	offerLater,
@@ -185,22 +181,17 @@ const LONGEST = `12 hours is the longest a night lasts, and ${MORNING} is furthe
 
 const CROSS_ON =
 	"Sessions of odin run may send to the second model tonight, after the usual check for secrets.";
-const CROSS_OFF =
-	"No second model tonight: its reviews are left out and said to be. odin night on --cross allows it.";
+/** The end of `odin night on`: all that is not about tonight stands in the help. */
+const MORE =
+	"The computer must not go to sleep. What the night does, never does and leaves to you: odin night --help";
 
+/** What the help says beside the introduction. */
 const REMINDERS = [
-	"- What it postpones, and the questions it keeps for you: odin night list. End it with odin night off",
-	"- Still waiting for you: Claude Code's own permission prompts, and everything in a window whose folder is outside this repository and its submodules, or is the folder of a bare repository.",
+	"What it postpones, and the questions it keeps for you: odin night list. End it with odin night off.",
+	"Without --cross no second model is asked: its reviews are left out and said to be.",
+	"Still waiting for you: everything in a window whose folder is outside this repository and its submodules, or is the folder of a bare repository.",
 	"The computer must not go to sleep: nothing goes on while it does.",
 ];
-
-const introLines = (intro: readonly string[]): string[] =>
-	intro.length === 0
-		? []
-		: [
-				"What the night does, said once (odin night --help says it again). An agent that ran this tells it to the developer, in their language:",
-				...intro.map((line) => `- ${line}`),
-			];
 
 /** A session of `odin run` works by the night that the developer set, so it changes none:
     it could else let itself send to a second model. */
@@ -227,11 +218,10 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 	const result: object = said(home, {
 		summary: stateOf(home),
 		more: [
-			...lines,
 			...(isCut ? [LONGEST] : []),
-			cross ? CROSS_ON : CROSS_OFF,
-			...introLines(introduceOnce(process.env, home.cwd)),
-			...REMINDERS,
+			...(cross ? [CROSS_ON] : []),
+			...lines,
+			MORE,
 		],
 	});
 	const data = { ...nightView(home.common), outlook };
@@ -432,7 +422,7 @@ export const nightCommand: Command = {
 	summary:
 		"While you sleep: deny what Odin's approval hook and an agent would ask, and keep pushes, pull requests and questions on a list for the morning; ends by itself, after 12 hours at most.",
 	usage: USAGE,
-	details: INTRO,
+	details: [...INTRO, ...REMINDERS],
 	judges: false,
 	dataSchema: schema.object(
 		{

@@ -19,7 +19,7 @@ import { schema } from "./contract.ts";
 import { type RunAt, runFeature } from "./run.ts";
 import { INTERRUPTED, UNCOMMITTED } from "./run-decision.ts";
 import { isFollowed, logAt, mainOf, pathsOf } from "./run-fleet.ts";
-import { runningPaths } from "./run-limit.ts";
+import { maxFeatures, runningPaths } from "./run-limit.ts";
 import { gateStart, isStarted } from "./run-overlap.ts";
 import { listOf } from "./run-question.ts";
 import { standingWord } from "./run-said.ts";
@@ -40,8 +40,9 @@ export type Outlook = {
 	readonly goes_on: string | null;
 	/** Why it does nothing; null when it goes on. */
 	readonly why: string | null;
-	/** The command that starts it from where the call was; null when that would not help, or
-	    a run works there already. */
+	/** The command that starts it from where the call was, with the folder to give it from on
+	    a line before it when that is another one; null when that would not help, when no
+	    place is left for it (`run.max_features`), or when a run works there already. */
 	readonly start: string | null;
 };
 
@@ -169,7 +170,9 @@ const decisionWhy = (found: Found, summary: string): string => {
 	const { path, feature } = found;
 	const log = logAt({ commonDir: readRepo(path).commonDir, root: path }, path);
 	const said = standingWord(path, log, feature.slug);
-	if (said === null) return `it waits for you: ${summary}`;
+	// What the reviewers said, and which command records a yes, comes with the question.
+	const what = summary.replace(/[,;] then odin (?:accept|approve)\b[^;]*/, "");
+	if (said === null) return `it waits for you: ${what}`;
 	const missing =
 		said.kind === "no" && said.words === null
 			? " without what to change, so no session can change it"
@@ -192,6 +195,14 @@ const whyNot = (found: Found, at: At): string | { readonly next: string } => {
 	return heldBeside(found, at) ?? { next };
 };
 
+/** The command that starts a run in the worktree at `path`, as a terminal takes it: the
+    folder to give it from comes first, on a line of its own, when it is another one. Bash
+    and PowerShell read both lines the same way. */
+const startOf = (path: string, here: Repo): string => {
+	const { command, place } = goOnCommand(path, here);
+	return place === null ? command : `cd "${place}"\n${command}`;
+};
+
 const lookAt = (found: Found, at: At): Outlook => {
 	const { path, feature } = found;
 	const { here } = at;
@@ -205,7 +216,7 @@ const lookAt = (found: Found, at: At): Outlook => {
 		};
 	try {
 		const step = whyNot(found, at);
-		const start = goOnCommand(path, here).words;
+		const start = startOf(path, here);
 		return typeof step === "string"
 			? { ...own, goes_on: null, why: step, start: null }
 			: {
@@ -228,26 +239,42 @@ export const outlookOf = (
 ): readonly Outlook[] => {
 	const here = readRepo(cwd);
 	const at = { here, env, start: start.getTime() };
-	return featuresIn(here).map((found) => lookAt(found, at));
+	const all = featuresIn(here).map((found) => lookAt(found, at));
+	return withinLimit(all, here);
 };
 
-const lineOf = ({ feature, worktree, goes_on, why, start }: Outlook): string =>
-	`- ${feature} (${worktree}): ${goes_on ?? `does not go on: ${why}`}${start === null ? "" : `. To start: ${start}`}`;
+/** `all` with the features that find no place left out of what is to start: each start fills
+    one, and what runs already has one. */
+const withinLimit = (
+	all: readonly Outlook[],
+	here: Repo,
+): readonly Outlook[] => {
+	const limit = maxFeatures(here);
+	let left = limit - runningPaths(here).length;
+	return all.map((one) => {
+		if (one.start === null || left-- > 0) return one;
+		const why = `it could go on, but only ${limit} may run at once (run.max_features, 4 at most), so it waits`;
+		return { ...one, goes_on: null, why, start: null };
+	});
+};
 
-/** The same for the developer, a line each. */
+const lineOf = ({ feature, worktree, goes_on, why }: Outlook): string =>
+	`- ${feature}: ${goes_on ?? `does not go on: ${why} (${worktree})`}`;
+
+/** The same for the developer: a line each, then what to start. A command stands on lines of
+    its own, so that it can be pasted as it is. */
 export const outlookLines = (all: readonly Outlook[]): readonly string[] => {
 	if (all.length === 0)
 		return [
 			"No worktree has a feature on its branch, so nothing moves tonight: only odin run works on alone, in a linked worktree of a feature.",
 		];
-	const isStartable = all.some(({ start }) => start !== null);
+	const starts = all.flatMap(({ start }) => (start === null ? [] : [start]));
+	const each =
+		starts.length === 1
+			? "Nothing moves until you start it, in a terminal that stays open:"
+			: "Nothing moves until you start each of these, in a terminal of its own that stays open:";
 	return [
-		"What moves tonight, and what does not:",
 		...all.map(lineOf),
-		...(isStartable
-			? [
-					"Nothing moves until odin run is started: start it now, one for each feature that you want to move. An ordinary window stops at its first question.",
-				]
-			: []),
+		...(starts.length === 0 ? [] : [each, ...starts]),
 	];
 };
