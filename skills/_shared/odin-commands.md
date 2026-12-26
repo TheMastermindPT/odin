@@ -503,7 +503,9 @@ stop for a decision (accept, another slice or finish, approve) has an id too: as
 with its `header` kept as the id and its option labels (`1. Accept`) unchanged: translate
 only the question and the option descriptions. A changed label counts as no decision. Then give the answer with
 `odin run --answer-to=<id> --answer="<label>"` (when two features share a branch, add
-`--feature <slug>`, as in `odin run`). That keeps it for that worktree's feature
+`--feature <slug>`, as in `odin run`). When the developer picked `2. Request changes` and said
+what, add their words (`--answer="2. Request changes: <their words>"`): a night makes that
+change. That keeps it for that worktree's feature
 only; then carry it out (for example `odin accept <slice-file> --commit <candidate_revision>` in the main checkout)
 and start that worktree's `odin run` again. When the window was closed, `odin run
 --questions` lists what waits, then start each run again. An overlap row with `answered:
@@ -671,8 +673,8 @@ outside the repository, or in the folder of a bare repository, still asks.
   write, `gh pr checkout`, a command the hook cannot read) is denied with its reason and
   is not listed: name what you left out in your last message.
 - **What the hook lets pass** goes on, commits on approved branches included. In a session
-  of `odin run`, only the actions that leave the computer are denied, so its local commits
-  pass. `odin cross run` passes there too when the night was turned on with `--cross`;
+  of `odin run`, only the actions that leave the computer and commands the hook cannot read
+  are denied, so its local commits pass. `odin cross run` passes there too when the night was turned on with `--cross`;
   without it the session goes on and records that review as `unavailable`. Never add
   `--cross` unless the developer asks for it: it sends code to another model.
 
@@ -688,7 +690,10 @@ of a skill that says to ask the developer:
 - **A product choice:** only one that can be undone inside its slice, with the cost named.
   Else the question stays open for the morning.
 - **Never:** an approval, an acceptance, a change of an approved contract, a weaker check.
-  `odin approve record` and `odin accept` refuse there without the developer's own yes.
+  `odin approve record` and `odin accept` take there only a yes that `odin run --answer-to`
+  kept for that very file (and commit), never the answer to another question.
+- **Past a no:** after "Request changes" the night makes the change that the developer named,
+  once, and stops there. What they put off ("Not now"), or stopped themselves, is not started.
 
 Every such choice is recorded with `odin night took --slice <id> --kind <product|finding|procedure>
 --what <text> --took <text> --instead <text>... --why <text> --undo <text>`. It is told in
@@ -700,23 +705,26 @@ answer. One that it puts aside, or asks again, stays open, and that feature stop
 itself starts a missing review, gives a failed proof to a session, resumes one that broke
 off (up to 3 times in a row, 10 minutes apart), and lets one state of a slice have 3
 sessions at most. When a feature can go no further, the same call goes on with each other
-feature that `odin run` was at before, once; it starts none that the developer did not.
+feature that `odin run` was at before, once; it starts none that the developer did not, and
+none whose worktree has a Claude window open.
 
 - **A slice that is proven, with clear reviews,** waits for the developer, and the next one
   is built on it. `odin next --suppose-accepted` is the question behind that: read only, no
   record. When the intent plans no other slice, the deep review of the feature runs.
 - **A trial:** when only the contract of the next slice waits for its approval, and every
-  reviewer read it without a blocker, it is built on the branch `trial/<feature>-<slice>`,
-  as an ordinary slice file that stays unapproved. One slice deep, never more.
+  reviewer read that very text, from an intent packet given as a file, without a blocker, it
+  is built on the branch `trial/<feature>-<slice>`, as an ordinary slice file that stays
+  unapproved. One slice deep, never more. Work on another slice checks out that slice's branch.
 
 **In the morning** start `odin run` as ever and ask what it asks. First comes each product
 choice (`data.state` `night-choice`): `1. Keep it`, or `2. Turn it round`, which gives the
-change to a session. `odin accept` and `odin approve record` refuse while one is open. Then
+change to a session and then asks whether what changed is right (`1. Yes, it is right`,
+`2. Not yet`). `odin accept`, `odin approve record` and the pull request wait for all of them. Then
 the slice that waits, then the contract of a trial. Approved unchanged, a trial keeps its
 proofs, and `odin run` moves the feature's branch to it; a changed behaviour owes them
-again. When the developer refuses a trial, switch the worktree back to the feature's branch
-and, once they say so, delete the trial branch with `git branch -D`. Then revise, or defer,
-its slice with `/odin:revise`.
+again. One built on a slice that changed since is put on the new commits first, and owes them
+all. `3. Drop the trial` deletes its branch and gives the slice back to the feature's: never
+do that by hand. Then revise, or defer, its slice with `/odin:revise`.
 
 `odin night list` prints the postponed actions, numbered, with the branch that was checked
 out, and a note when it has moved since or no longer holds the commit. When the command
