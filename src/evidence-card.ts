@@ -7,7 +7,9 @@
 //             changes-required.
 //   line 1    `<icon> <n> gates <state> · <n> <state>... · <door> door · <f> files in
 //             <a> areas`, each state present counted once.
-//   body      a compact table, one row per gate, then a collapsed `<details>` with the
+//   body      a compact table, one row per gate, then a line for each slice accepted
+//             without a proof (accepted-gaps.ts; its reason is the one text the acceptance
+//             record keeps, and it changes no gate), then a collapsed `<details>` with the
 //             range, the per-slice proofs, the danger paths and the blast radius.
 //   footer    the credit line, last, with no newline after it.
 
@@ -42,6 +44,8 @@ export type Card = {
 	readonly gates: readonly (Gate & { readonly label: string })[];
 	readonly counts: { readonly [state: string]: number };
 	readonly slices: readonly SliceProof[];
+	/** What each accepted slice stands without, a line each (accepted-gaps.ts). */
+	readonly accepted: readonly string[];
 	readonly danger: Danger;
 	readonly blast: Blast;
 };
@@ -89,6 +93,7 @@ export const buildCard = (parts: {
 	readonly feature: string | null;
 	readonly gates: readonly Gate[];
 	readonly slices: readonly SliceProof[];
+	readonly accepted?: readonly string[];
 	readonly danger: Danger;
 	readonly blast: Blast;
 }): Card => {
@@ -104,6 +109,7 @@ export const buildCard = (parts: {
 		gates: parts.gates.map((g) => ({ ...g, label: labelOf(g) })),
 		counts,
 		slices: parts.slices,
+		accepted: parts.accepted ?? [],
 		danger: parts.danger,
 		blast: parts.blast,
 	};
@@ -159,6 +165,7 @@ export const renderCard = (card: Card): string =>
 			(g) => `| ${g.name} | ${cell(g.label)} | ${cell(g.detail)} |`,
 		),
 		"",
+		...card.accepted.flatMap((line) => [cell(line), ""]),
 		"<details>",
 		"<summary>Proofs and danger</summary>",
 		"",

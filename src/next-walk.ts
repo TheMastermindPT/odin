@@ -24,6 +24,7 @@
 // Importable: featureOutcome.
 
 import { isSettled } from "./acceptance-state.ts";
+import { acceptedGaps, acceptedLine } from "./accepted-gaps.ts";
 import { workBefore } from "./fix-base.ts";
 import { suiteStop } from "./hand-merge.ts";
 import { tellMutation } from "./mutation-owed.ts";
@@ -594,6 +595,9 @@ class FeatureWalk {
 		const step = postBuild(this.r.chainLook, end);
 		const { doc, head } = end;
 		tellMutation(this.r, { doc, base: this.wholeBase(range), head }, step);
+		const { gaps, untold } = acceptedGaps(this.r, this.feature);
+		for (const line of [...gaps.map(acceptedLine), ...untold])
+			this.r.notes.add(line);
 		return { step, where };
 	}
 

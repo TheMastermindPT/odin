@@ -20,6 +20,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { acceptedGaps, acceptedLine } from "./accepted-gaps.ts";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
@@ -53,6 +54,8 @@ import { type Range, resolveRange } from "./evidence-range.ts";
 import { reviewsGate } from "./evidence-reviews.ts";
 import { readSlices, type Slices } from "./evidence-slices.ts";
 import { GATE_STATES, messageOf } from "./evidence-types.ts";
+import type { FeatureView } from "./status-artifacts.ts";
+import { readStatus } from "./status-read.ts";
 import { surfaceOf } from "./surface.ts";
 
 const USAGE =
@@ -180,6 +183,20 @@ const surfaceSeen = (range: Range): { seen: SurfaceSeen; notes: string[] } => {
 const featureOf = (slices: Slices | { broken: string }): string | null =>
 	"feature" in slices ? slices.feature : null;
 
+/** What the accepted slices of `slug`, else of the feature that names the branch, stand
+    without. */
+const acceptedIn = ({ root }: Range, slug: string | null) => {
+	const read = readStatus(root);
+	const { features } = read.parts;
+	const all: readonly FeatureView[] = Array.isArray(features) ? features : [];
+	const { current, currentBy } = read.picked;
+	const found =
+		slug === null && currentBy === "branch"
+			? current
+			: all.find((feature) => feature.slug === slug);
+	return acceptedGaps({ root, home: read.home }, found);
+};
+
 /** The card and its diagnostics for one parsed call. */
 const evidence = (range: Range, options: Options) => {
 	const slices = slicesOf(range, options.feature);
@@ -206,11 +223,14 @@ const evidence = (range: Range, options: Options) => {
 	const surface = surfaceSeen(range);
 	const danger = dangerOf(paths, surface.seen);
 	const unseen = unseenWhy(danger);
+	const feature = featureOf(slices);
+	const { gaps, untold } = acceptedIn(range, options.feature ?? feature);
 	const card = buildCard({
 		range,
-		feature: featureOf(slices),
+		feature,
 		gates,
 		slices: pre.proofs,
+		accepted: gaps.map(acceptedLine),
 		danger,
 		blast,
 	});
@@ -220,6 +240,7 @@ const evidence = (range: Range, options: Options) => {
 		notes: [
 			...pre.notes,
 			...reviews.notes,
+			...untold,
 			...notes,
 			...surface.notes,
 			...(unseen === null ? [] : [`danger: surface unseen: ${unseen}`]),
@@ -268,6 +289,7 @@ const DATA_SCHEMA = schema.object({
 		),
 		counts: { type: "object", additionalProperties: schema.integer() },
 		slices: schema.array({ type: "object" }),
+		accepted: STRINGS,
 		danger: schema.object(
 			{
 				door: schema.oneOfValues(["one-way", "two-way", "unknown"]),

@@ -34,6 +34,7 @@
 // after `--resolve`), or `--all` with `--brief`, or `--resolve` with either, is a
 // broken call (exit 2).
 
+import { acceptedGaps } from "./accepted-gaps.ts";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
@@ -60,7 +61,10 @@ const plain = (cwd: string): CommandResult => {
 	const next = statusNext(parts.next);
 	const night = nightView(read.repo.commonDir);
 	const atNight = nightLines(night);
-	const card = cardLines(parts, guidance, decided);
+	const place = { root: read.repo.root, home: read.home };
+	const { gaps, untold } = acceptedGaps(place, read.picked.current);
+	const byId = new Map(gaps.map(({ id, text }) => [id, text]));
+	const card = cardLines(parts, guidance, decided, byId);
 	return {
 		status: "ok",
 		exitCode: 0,
@@ -72,7 +76,12 @@ const plain = (cwd: string): CommandResult => {
 			...(atNight.length === 0 ? {} : { night }),
 			lines: [...atNight, ...card, `NEXT: ${next}`],
 		},
-		diagnostics: [...read.diagnostics, ...diagnostics, ...mergeNotes(read)],
+		diagnostics: [
+			...read.diagnostics,
+			...diagnostics,
+			...untold,
+			...mergeNotes(read),
+		],
 		next,
 	};
 };
