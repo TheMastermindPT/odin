@@ -19,7 +19,7 @@
 // `until`, the latest time it can be of: that of the next good line of its file, else the
 // file's last write. A folder or file that cannot be read is a doubt of any time.
 //
-// Importable: reviewShard, readReviewRecord, readOwnReviews.
+// Importable: reviewShard, readReviewRecord, readOwnReviews, intentShard, readIntentPackets.
 
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -34,16 +34,30 @@ const reviewsFolder = (commonDir) =>
 export const reviewShard = (commonDir, top) =>
 	join(reviewsFolder(commonDir), `${cycleShardId(top)}.jsonl`);
 
+/** The same for the intent packets that `odin packet --mode intent` built there: `mode,
+    text_sha256` (src/review-log.ts reviewedText) and the facts of the packet. Not beside
+    the other lines, where an older odin would read a kind it does not know as a doubt. */
+export const intentShard = (commonDir, top) =>
+	join(
+		commonDir,
+		"odin",
+		"proof",
+		"intent-packets",
+		`${cycleShardId(top)}.jsonl`,
+	);
+
 const isText = (v) => typeof v === "string";
 const isTextOrNull = (v) => v === null || isText(v);
 const isCount = (v) => Number.isInteger(v) && v >= 0;
 const all = (test, ...values) => values.every(test);
 
-const hasFacts = (r) =>
-	all(isText, r.packet_sha256, r.last_line_sha256, r.commit) &&
-	isCount(r.lines);
+const isPacket = (r) =>
+	all(isText, r.packet_sha256, r.last_line_sha256) && isCount(r.lines);
+
+const hasFacts = (r) => isPacket(r) && isText(r.commit);
 
 const CHECKS = {
+	"intent-packet": (r) => isPacket(r) && isText(r.text_sha256),
 	packet: (r) =>
 		hasFacts(r) && all(isText, r.feature, r.slice, r.contract, r.base),
 	"fix-packet": (r) =>
@@ -108,8 +122,15 @@ const lost = (what, error) => ({
 
 /** The same for the shard of the worktree whose top level is `top` alone: what the reviewers
     of its own sessions reported. */
-export const readOwnReviews = (commonDir, top) => {
-	const file = reviewShard(commonDir, top);
+export const readOwnReviews = (commonDir, top) =>
+	readOne(reviewShard(commonDir, top));
+
+/** And its intent packets (intentShard). */
+export const readIntentPackets = (commonDir, top) =>
+	readOne(intentShard(commonDir, top));
+
+/** The records of the one shard `file`; none when it is not there. */
+const readOne = (file) => {
 	try {
 		return readShard(file);
 	} catch (error) {

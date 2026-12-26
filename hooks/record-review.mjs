@@ -13,6 +13,7 @@
 
 import { readFileSync } from "node:fs";
 import {
+	readIntentPackets,
 	readReviewRecord,
 	reviewShard,
 } from "../skills/_shared/review-record.mjs";
@@ -61,15 +62,18 @@ const commitNamed = (text, packets) =>
 			text.includes(packet_sha256) || text.includes(commit.slice(0, 7)),
 	)?.commit ?? null;
 
-/** What the record keeps of the report `text`, beside the packets built so far. */
-function saidIn(text, packets) {
+/** What the record keeps of the report `text`, beside the packets built so far, those of
+    candidates and those of intents. */
+function saidIn(text, { candidates, intents }) {
 	const { lines, last, ...said } = reviewReport(text);
-	const packet = packets.find((p) => p.packet_sha256 === said.packet_sha256);
+	const packet = [...candidates, ...intents].find(
+		(p) => p.packet_sha256 === said.packet_sha256,
+	);
 	return {
 		...said,
 		candidate:
 			said.result === "no-result-line"
-				? commitNamed(text, packets)
+				? commitNamed(text, candidates)
 				: said.candidate,
 		read:
 			packet === undefined
@@ -109,10 +113,10 @@ function record(event) {
 		role,
 		agent_id: textOr(event.agent_id, null),
 		via,
-		...saidIn(
-			text,
-			records.filter((r) => r.kind !== "review"),
-		),
+		...saidIn(text, {
+			candidates: records.filter((r) => r.kind !== "review"),
+			intents: readIntentPackets(place.common, place.top).records,
+		}),
 	};
 	if (!isTold(line, records))
 		appendShardLine(reviewShard(place.common, place.top), line);
