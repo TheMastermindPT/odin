@@ -31,6 +31,7 @@ import {
 	turn,
 	twoWorktrees,
 } from "./helpers/run-window.mjs";
+import { onYesTo } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -216,7 +217,9 @@ describe("a product choice of the night", () => {
 			put(w.main, S2, sliceText(doc));
 			expect(accept(w, w.Y).decision).toBe("recorded");
 			const record = () =>
-				odin(w.main, ["approve", "record", S2, "--slice", "s2-v1"]);
+				onYesTo(join(w.main, S2), w.main, () =>
+					odin(w.main, ["approve", "record", S2, "--slice", "s2-v1"]),
+				);
 			const stop = run(w);
 			expect(stop.data.state).toBe("night-choice");
 			expect(record()).toMatchObject({ exitCode: 2 });
