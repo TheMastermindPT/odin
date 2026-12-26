@@ -43,7 +43,7 @@ earlier copies stay history. "Latest" is when the copy was recorded: its sidecar
 `approved-<content_hash>.json` (commit it with the copy), else the commit that added
 the copy, never the file's time, which git does not keep.
 
-Approval records belong only to the session where the human actually answered: a lead or coordinator relays human decisions and never runs `odin approve record` on another agent's behalf. The sidecar records provenance from the latest human answer in that worktree within 15 minutes (option labels and question hashes only, never question or free-text content), or `provenance: null` with `provenance_note` when none is present.
+An approval is recorded only on the developer's own answer to a question that names this very file, at most 15 minutes old: never on a yes that somebody relays or remembers. It counts from the window of the worktree, from that of the main checkout, where a lead may ask, and through `odin run --answer-to`. Without one `odin approve record` refuses (`ask`, exit 1) and prints the question in `data.question` (**The Question That Records**). The sidecar keeps where the yes came from (option labels and question hashes only, never question or free-text content). A record from before this rule, with `provenance: null` or with an answer to something else, stays valid: ask nothing again for it.
 
 Before asking the developer to approve a later version, run
 `odin approve check <artifact>`. Its `data.decision`:
@@ -76,6 +76,26 @@ settle those about a contract not approved yet before you ask, and leave approve
 it is. A fix round's contract (`fix<N>`) only ever warns, so settle its warnings before
 its build.
 
+## The Question That Records
+
+`odin approve check`, `odin approve record` and `odin accept --check` print the question
+for one file in `data.question`. Ask it as it is given: its header, which is its id, and
+its options in their order with their numbers. You may translate its words, and put what
+the developer must see in front of it. The id is made of the file, its contract, and for an
+acceptance the commit and the notes: when one of them changes, run the check again and ask
+the question it prints then.
+
+Write the question yourself only when one answer covers several files or slices. It counts
+for each one that its text names as `<feature>/<file name>` (`alpha/01-s1`,
+`alpha/intent`; a flat brief is `designs/<name>`), for an acceptance with the commit beside
+it (7 characters or more), and only with one of these labels word for word, whatever
+language the question is in: `Approve and build`, `Approve without the build`, `Approve`,
+`Accept`, `Request changes`.
+
+Any other yes, such as the permission to build a later slice, records nothing, and neither
+do words that the developer types: ask them the question. In a session of `odin run` ask it
+as its `ODIN-QUESTION`.
+
 ## Building On The Approval
 
 The question that approves a slice contract also asks for its build, so the developer
@@ -84,9 +104,9 @@ behaviors, the branch, the worktree path and the starting commit (for a later sl
 feature's own branch and worktree at the accepted predecessor), and it says that the
 build starts without another question. Offer approving the contract without the build as
 its own option. For a planning-only request, leave the build out of the question.
-Keep these option labels word for word, whatever language the question is in, since only
-they lift an earlier no: `Approve and build`, `Approve without the build` (`Approve` when
-no build is asked) and `Request changes`.
+`odin approve check <file> --build` prints that question with its three options; put the
+branch, the worktree and the commit in front of it. When it also covers `intent.md`, write
+it yourself (**The Question That Records**).
 Commit authority stays its own decision: when no line below records it, ask for it as a
 separate question in the same call, never as part of this one. That question says that a
 yes covers one commit for each slice of this feature on that branch.
@@ -134,30 +154,32 @@ trial, on its own branch (`odin-commands.md`, **The Night**).
 `odin approve record` approves what a slice must do; `odin accept` records that the
 developer accepted the built revision at the human checkpoint. Keep the two apart.
 
-Right after the developer accepts a candidate (the existing checkpoint question, with the
-labels `Accept` and `Request changes` word for word: ask nothing more, show no hash), run
+Right after the developer accepts a candidate (the one checkpoint question, which
+`--check` below prints in `data.question`: ask nothing more), run
 `odin accept <slice-file> --commit <candidate_revision>` (a bare `odin accept` on
 the slice's `build_branch` works both out; `odin-commands.md`). It needs a holding
 approval of the slice's contract, a commit git can resolve and the slice's proofs on
 record (below), and writes a new
 `accepted-<commit>-<time>.json` in the slice's evidence folder, beside its approved
 copies: the full commit, the contract's `content_hash`, the branch that held the
-commit, `recorded_at` and the same human-answer provenance as `odin approve record`
-(never run it on another session's behalf). Records are history and never
+commit, `recorded_at` and the developer's answer, which must be a yes to this slice at this
+commit (**The Question That Records**). Records are history and never
 overwritten; the latest one governs. Exit 0 (`recorded`) is the only success: exit 1
 (`refused`) means no approval of the contract holds, `build_branch` is no local
-branch that holds the commit, or a proof is missing; exit 2 is a broken call, or a proof
+branch that holds the commit, a proof is missing, or there is no such answer, and then
+`data.question` is the question to ask; exit 2 is a broken call, or a proof
 record that cannot be read. In the fast lane slices still
 chain without a stop: run it once per covered slice at the combined checkpoint, each
-with the accepted combined commit.
+with the accepted combined commit, after one question that names them all.
 
 The proofs are what `odin next` asks of a built slice: a passing preflight at that
 commit, and every red and pin the preflight lists, proven. `data.owed` names each missing
 one with the command that makes it (`run`), or with the place in the list, from 0, of the
 one whose command makes it too (`settled_by`); making it is the agent's work. Run the call with
-`--check` before asking the developer (put every sentence of its `data.decision_notes` in
-the question, such as the rows of a table that were red): it answers `ready` or the same refusal, and writes
-nothing. A slice whose own commit is followed only by judged commits (later slices with a
+`--check` before asking the developer: it answers `ready` with the question, or the same
+refusal, and writes nothing. The question holds every sentence of its
+`data.decision_notes`, such as the rows of a table that were red; put them in one that you
+write yourself too. A slice whose own commit is followed only by judged commits (later slices with a
 passing preflight, fix commits with their `fix<N>` contract proven) keeps its proofs; an
 amended or rebased commit owes them again, and so does a contract changed since its
 proofs were recorded. A run of a test the preflight does not list is only a diagnostic.
