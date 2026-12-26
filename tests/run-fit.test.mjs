@@ -96,11 +96,12 @@ it("one whose files do not fit is a stop with the command that comes next", () =
 
 it("what changed since a choice was turned round is cut in the middle, and says so", () => {
 	const where = "git log shows the rest";
-	const text = cutBetween("Changed: ", "a file, ".repeat(400), {
-		after: ". Is that it?",
-		where,
+	const text = cutBetween({
+		...{ before: "Changed: ", middle: "a file, ".repeat(400) },
+		...{ after: ". Is that it?", where },
 	});
 	expect(text.length).toBeLessThanOrEqual(QUESTION_MAX);
 	expect(text).toMatch(/^Changed: a file.* \(cut: .*\)\. Is that it\?$/);
-	expect(cutBetween("a ", "b", { after: " c", where })).toBe("a b c");
+	const short = { before: "a ", middle: "b", after: " c", where };
+	expect(cutBetween(short)).toBe("a b c");
 });

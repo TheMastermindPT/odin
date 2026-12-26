@@ -385,15 +385,15 @@ const choiceDecision = (root: AbsPath, plan: Plan): Decision | null => {
 	const choices = isTurned ? settledWays(ruling.to) : waysOf(found);
 	const changed = isTurned ? changedSince(root, found) : null;
 	const text = isTurned
-		? cutBetween(
-				`${lead} You asked for: ${ruling.to}. This changed since: `,
-				`${changed}`,
-				{
-					after: ". Is that what you wanted?",
-					where: "git log shows the rest",
-				},
-			)
-		: cutBetween(`${lead} Why: `, `${why}.`, {
+		? cutBetween({
+				before: `${lead} You asked for: ${ruling.to}. This changed since: `,
+				middle: `${changed}`,
+				after: ". Is that what you wanted?",
+				where: "git log shows the rest",
+			})
+		: cutBetween({
+				before: `${lead} Why: `,
+				middle: `${why}.`,
 				after: `${builtAbove(root, slice)} Do you keep it?`,
 				where: "odin night choices shows the rest",
 			});

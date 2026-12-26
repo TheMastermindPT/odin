@@ -71,7 +71,7 @@ const withRest = (text: string, files: string, notes: string): string => {
 		: `${text}${files}`;
 	if (notes === "") return asked;
 	// What follows the question is a sentence of its own.
-	return `${asked}${/[.?!]$/.test(asked) ? "" : "."} ${notes}`;
+	return `${asked}${/[.?!)]$/.test(asked) ? "" : "."} ${notes}`;
 };
 
 /** The lead in what is left of the room, on a line of its own; "" for one with too little. */
@@ -145,11 +145,14 @@ const firstChecks = ({ contracts = {} }: Scope): string =>
 
 /** `middle` between `before` and `after` in one question: when it is too long it is cut,
     and `where` says what shows the rest. */
-export const cutBetween = (
-	before: string,
-	middle: string,
-	{ after, where }: { readonly after: string; readonly where: string },
-): string => {
+export const cutBetween = ({
+	before,
+	middle,
+	after,
+	where,
+}: {
+	readonly [part in "before" | "middle" | "after" | "where"]: string;
+}): string => {
 	const whole = `${before}${middle}${after}`;
 	if (whole.length <= QUESTION_MAX) return inOrder(whole);
 	const said = ` (cut: ${where})`;
