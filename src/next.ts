@@ -32,7 +32,7 @@ import {
 import type { Call, Where } from "./next-parts.ts";
 import { readNext } from "./next-read.ts";
 import { nextOf } from "./next-scope.ts";
-import { type Step, Unsure } from "./next-state.ts";
+import { type Step, step as stepOf, Unsure } from "./next-state.ts";
 import { nightNotes, waitingChoices } from "./night-notes.ts";
 import {
 	type FeatureView,
@@ -163,6 +163,25 @@ const nightTold = (
 	return { notes: nightNotes(ask), night_choices };
 };
 
+/** `found`, or while a product choice of the night waits, the developer's word on that in
+    place of a step that leads to the pull request: no other question comes after it. */
+const beforePr = (
+	found: Step,
+	{
+		night_choices: { open, turned } = { open: [], turned: [] },
+	}: Omit<Told, "notes">,
+): Step => {
+	const numbers = [...open, ...turned].map((n) => `#${n}`).join(", ");
+	if (numbers === "" || !found.next.includes("/odin:pr ")) return found;
+	return stepOf({
+		state: "night-choice",
+		stage: found.stage,
+		next: `none (the developer settles what the night chose for them, ${numbers}, before any pull request: odin run asks it, one at a time)`,
+		reason: `a product choice of the night waits for the developer (${numbers})`,
+		gate: null,
+	});
+};
+
 /** The handoff's own step, when one is pending and names another than `next`. */
 const handoffLine = (
 	handoff: ReturnType<typeof readNext>["read"]["observed"]["handoff"],
@@ -185,13 +204,19 @@ export const nextResult = (
 	const call = parse(args);
 	try {
 		const reads = readNext(cwd);
-		const { where, step, context, leftOut } = nextOf(reads, call, isPassed);
+		const {
+			where,
+			step: found,
+			context,
+			leftOut,
+		} = nextOf(reads, call, isPassed);
+		const isAsked = found.who === "human";
+		const { notes, ...night } = isAsked
+			? nightTold(reads, where, found)
+			: NOTHING_TOLD;
+		const step = beforePr(found, night);
 		// `next` is the envelope's own field: data carries the rest of the step.
 		const { next: _next, ...told } = step;
-		const isAsked = step.who === "human";
-		const { notes, ...night } = isAsked
-			? nightTold(reads, where, step)
-			: NOTHING_TOLD;
 		return {
 			status: "ok",
 			exitCode: step.who === "human" ? 1 : 0,

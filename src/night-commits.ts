@@ -1,0 +1,126 @@
+// night-commits.ts: what the night did to a feature beside the choices that its sessions
+// recorded (night-choices.ts). A session records its choices itself, so one that it left
+// out is in no list. The run log (run-log.ts) says when each turn of a night began and
+// ended, and git says which commits were made in it. A commit is explained when
+//   its turn built a slice (`implement`, for one slice): that slice is what the developer
+//   is asked about; or
+//   a choice was recorded in the same turn.
+// The rest is named. A log line that cannot be read tells nothing here: `odin run` itself
+// stops at it.
+//
+// Importable: nightWork, NightWork.
+
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import type { AbsPath } from "./packet-types.ts";
+import { readGit } from "./status-git.ts";
+
+type Turn = {
+	readonly since: number;
+	/** When it ended (ms); a turn whose end no line tells is not over. */
+	readonly until: number;
+	readonly label: string;
+	readonly stage: string;
+};
+
+export type NightWork = {
+	/** Whether a session of a night worked on the feature. */
+	readonly hasTurns: boolean;
+	/** The commits that nothing explains, `abc1234 subject`, oldest first. */
+	readonly unexplained: readonly string[];
+};
+
+type Line = { readonly [field: string]: unknown };
+
+const lineOf = (text: string): Line => {
+	try {
+		return Object(JSON.parse(text)) as Line;
+	} catch {
+		return {};
+	}
+};
+
+/** The turns of a night in the log `file`. */
+const turnsIn = (file: AbsPath): readonly Turn[] => {
+	const lines = readFileSync(file, "utf-8").split("\n").map(lineOf);
+	return lines.flatMap((line, i) => {
+		if (line.event !== "starting" || line.night !== true) return [];
+		const end = lines
+			.slice(i + 1)
+			.find(({ event }) => ["ended", "asked", "starting"].includes(`${event}`));
+		const until = Date.parse(String(end?.at));
+		return {
+			since: Number(line.since),
+			until: Number.isNaN(until) ? Number.POSITIVE_INFINITY : until,
+			label: String(line.label),
+			stage: String(line.stage),
+		};
+	});
+};
+
+const allTurns = (commonDir: AbsPath): readonly Turn[] => {
+	const folder = join(commonDir, "odin", "run");
+	if (!existsSync(folder)) return [];
+	return readdirSync(folder)
+		.map((name) => join(folder, name, "steps.jsonl"))
+		.filter((file) => existsSync(file))
+		.flatMap(turnsIn);
+};
+
+type Commit = { readonly at: number; readonly text: string };
+
+/** The commits on the way to `tip` that were made since `since`, oldest first. */
+const commitsSince = (
+	root: AbsPath,
+	tip: string,
+	since: number,
+): readonly Commit[] => {
+	const after = `--since=${new Date(since - 1000).toISOString()}`;
+	const format = "--format=%ct %h %s";
+	const args = ["log", "--reverse", "--no-merges", after, format, tip, "--"];
+	const run = readGit(root, args);
+	if (!run.ok) return [];
+	return run.stdout
+		.split("\n")
+		.filter((line) => line !== "")
+		.map((line) => {
+			const [time = "", ...rest] = line.split(" ");
+			return { at: Number(time) * 1000, text: rest.join(" ") };
+		});
+};
+
+/** What the nights since `seen` (ms) did to `feature`, up to the commit `tip`; `chosen` is
+    when each choice was recorded. */
+export const nightWork = (
+	{ commonDir, root }: { readonly commonDir: AbsPath; readonly root: AbsPath },
+	{
+		feature,
+		tip,
+		seen,
+		chosen,
+	}: {
+		readonly feature: string;
+		readonly tip: string | null;
+		readonly seen: number;
+		readonly chosen: readonly number[];
+	},
+): NightWork => {
+	const turns = allTurns(commonDir).filter(
+		({ label, since }) =>
+			since > seen && (label === feature || label.startsWith(`${feature} `)),
+	);
+	if (turns.length === 0) return { hasTurns: false, unexplained: [] };
+	const isExplained = ({ stage, label, since, until }: Turn): boolean =>
+		(stage === "implement" && label !== feature) ||
+		chosen.some((at) => at >= since && at <= until);
+	const first = Math.min(...turns.map(({ since }) => since));
+	const made = tip === null ? [] : commitsSince(root, tip, first);
+	const unexplained = made.filter(({ at }) => {
+		// A commit's time has no parts of a second.
+		const of = turns.filter(
+			({ since, until }) => at + 999 >= since && at <= until,
+		);
+		return of.length > 0 && !of.some(isExplained);
+	});
+	return { hasTurns: true, unexplained: unexplained.map(({ text }) => text) };
+};

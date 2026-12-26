@@ -358,9 +358,12 @@ const list = (home: Home, { clear }: Values): CommandResult => {
 	});
 };
 
-/** A session says what it chose without the developer (night-took.ts). */
+/** A session says what it chose without the developer (night-took.ts): also after the end
+    of the night when its turn began in it (run-host.ts), or that choice would be lost. */
 const took = (home: Home, values: Values): CommandResult => {
-	if (!nightAround(home.common).on)
+	const isOn =
+		nightAround(home.common).on || process.env.ODIN_RUN_NIGHT === "1";
+	if (!isOn)
 		throw new Error(
 			"the night is off, so the developer decides: ask them, and record nothing here",
 		);

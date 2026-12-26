@@ -60,6 +60,7 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"gate-broken": PERSON,
 	"more-or-finish": PERSON,
 	"new-or-old-work": PERSON,
+	"night-choice": PERSON,
 	"pr-confirm": PERSON,
 	"preflight-failed": AGENT,
 	"preflight-owed": ["command"],

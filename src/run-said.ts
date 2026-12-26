@@ -83,14 +83,16 @@ const saidToSession = (
 	{ id, file }: { readonly id: string; readonly file: AbsPath },
 ): Said | null => {
 	const label = `${slug} ${id}`;
-	const { step, answer } =
-		turns.findLast((t) => t.step.label === label && t.answer !== null) ?? {};
-	if (step === undefined || !answer || !isRequestForChanges(answer))
-		return null;
+	const [last] = turns
+		.flatMap(({ step, answer }) =>
+			step.label === label && answer !== null ? [{ step, answer }] : [],
+		)
+		.slice(-1);
+	if (last === undefined || !isRequestForChanges(last.answer)) return null;
 	return {
 		...{ kind: "no", picked: "Request changes", label, feature: slug },
-		asks: step.stage === "design" ? "approve" : "accept",
-		...{ files: [file], at: answer.at, words: null },
+		asks: last.step.stage === "design" ? "approve" : "accept",
+		...{ files: [file], at: last.answer.at, words: null },
 	};
 };
 

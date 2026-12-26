@@ -112,10 +112,35 @@ describe("a product choice of the night", () => {
 			const [call] = w.claude.calls();
 			expect(call.prompt).toBe(`/odin:implement ${w.main}/${S1}`);
 			expect(call.system).toContain("they are refused");
-			expect(stop.data.state).toBe("accept-owed");
-			expect(stop.data.asked).toContain("you turned this one round");
 			const Z = git(w.dir, "rev-parse", "HEAD");
+			expect(stop.data.state).toBe("night-choice");
+			expect(stop.data.asked).toMatch(
+				/You asked for: they are refused\. .*changed since: .* s1 \(src\/a\.mjs\)/,
+			);
+			expect(optionsOf(stop)).toEqual(["1. Yes, it is right", "2. Not yet"]);
+			expect(accept(w, Z).decision).toBe("refused");
+			expect(pick(w, stop, "1. Yes, it is right").exitCode).toBe(0);
+			expect(run(w).data.state).toBe("accept-owed");
 			expect(accept(w, Z).decision).toBe("recorded");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"turned round is not settled by any commit: not yet gives it to a session again",
+		() => {
+			const w = morning();
+			pick(w, run(w), "2. Turn it round");
+			const Z = commit(w.dir, "docs/n.md", "n\n", "notes");
+			provenAt(w, Z);
+			const stop = run(w);
+			expect(w.claude.calls()).toEqual([]);
+			expect(stop.data.asked).toContain("notes (docs/n.md)");
+			expect(accept(w, Z).decision).toBe("refused");
+			pick(w, stop, "2. Not yet");
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
+			expect(w.claude.calls()[0].system).toContain("they are refused");
+			expect(accept(w, Z).decision).toBe("refused");
 		},
 		TIMEOUT,
 	);
@@ -173,7 +198,10 @@ describe("a product choice of the night", () => {
 			});
 			const asked = run(w, [], { during: [changes] });
 			expect(w.claude.calls()[0].prompt).toBe(`/odin:design ${w.main}/${S2}`);
-			expect(asked.data.state).toBe("approve");
+			expect(asked.data.state).toBe("night-choice");
+			expect(record()).toMatchObject({ exitCode: 2 });
+			pick(w, asked, "1. Yes, it is right");
+			expect(run(w).data.state).toBe("approve");
 			expect(record().envelope.data.decision).toBe("recorded");
 		},
 		TIMEOUT,

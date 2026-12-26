@@ -71,6 +71,7 @@ import {
 	withdrawAnswer,
 } from "./run-answer.ts";
 import { answerGiven } from "./run-answer-file.ts";
+import { goToBranch } from "./run-branch.ts";
 import { copyGiven, type Where as WorksIn } from "./run-copy.ts";
 import {
 	askNow,
@@ -145,7 +146,7 @@ import {
 } from "./run-show.ts";
 import { type Plan, Stopped, type Work } from "./run-step.ts";
 import { type GoOn, goOnCommand, targetOf } from "./run-target.ts";
-import { settleTrial } from "./run-trial.ts";
+import { settleTrial } from "./run-trial-end.ts";
 import { atEnd, atStart, type Left } from "./run-uncommitted.ts";
 import { featureTokens, usageLine } from "./run-usage.ts";
 import {
@@ -986,6 +987,9 @@ class Run {
 	}
 
 	#do(plan: Plan & Work): CommandResult | null {
+		const moved = goToBranch(this.#repo.root, plan);
+		if (moved !== null)
+			this.#say({ label: plan.label, stage: "branch" }, moved);
 		return plan.kind === "agent"
 			? this.#startOrResume(plan)
 			: this.#runCommand(plan);
@@ -1477,7 +1481,6 @@ const takeOthers = (at: RunAt, here: Repo, first: Repo): void => {
 		if (nightNow(here.commonDir, now()) === null) return;
 		const path = otherWork(here, { done, env, say });
 		if (path === null) return;
-		done.add(path);
 		say(`night: this feature waits for the developer; goes on with ${path}`);
 		const place = { repo: readRepo(path), from: here };
 		try {

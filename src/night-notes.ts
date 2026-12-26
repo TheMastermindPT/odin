@@ -2,21 +2,26 @@
 // told it in the question where they say yes: `decision_notes` of `odin next` and `odin
 // accept` (next.ts, accept-gate.ts), which every accept question of `odin run` ends with.
 //
-// A slice's choices are told until it is accepted: one taken before its newest acceptance
-// was seen then. A choice whose slice has no file (a name typed wrong, a slice that was
-// renamed) is told with every slice of its feature, and one that cannot be read with every
-// slice, so that none is lost in silence. Product choices come first. One that the developer
-// kept is told no more.
+// Every question about a feature tells all its choices that the developer has not answered:
+// in full those of the slices it is about, in one line those of its other slices. A slice's
+// choices are told until it is accepted: one taken before its newest acceptance was seen
+// then, and one taken after it, as by a deep review, is told in full at the next question
+// of all. So is a choice whose slice has no file (a name typed wrong, a slice that was
+// renamed), and one that cannot be read. Product choices come first. One that the developer
+// kept is told no more. What the sessions did not record is named as far as git and the run
+// log can tell (night-commits.ts).
 //
 // Which commits rest on a choice is worked out here, by git, from the commit that was
 // checked out when it was taken; nobody writes it down.
 //
 // A product choice needs a word of its own: `odin run` asks for it before the yes
-// (run-decision.ts), and `odin accept` and `odin approve record` refuse while one is open,
-// or was turned round and nothing changed since (choiceStop).
+// (run-decision.ts), and `odin accept`, `odin approve record` and the pull request wait
+// until they gave it (choiceStop). One that they turned round is theirs to settle too: a
+// session makes the change, and then they are asked whether what changed is what they
+// wanted (changedSince). No commit settles it.
 //
-// Importable: nightNotes, waitingChoices, choiceStop, askFor, choiceAt, fileOfChoice,
-// ruleChoice, NightAsk.
+// Importable: nightNotes, waitingChoices, choiceStop, changedSince, askFor, choiceAt,
+// fileOfChoice, ruleChoice, NightAsk.
 
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -24,6 +29,7 @@ import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { type Choice, KINDS, readChoices, ruleOn } from "./night-choices.ts";
+import { nightWork } from "./night-commits.ts";
 import { normativeOf } from "./packet-writeset.ts";
 import {
 	type FeatureView,
@@ -67,13 +73,28 @@ const isAbout = (
 
 const isKept = ({ ruling }: Choice): boolean => ruling?.ruled === "keep";
 
-/** The choices the question is about, those that the developer kept left out. */
+/** Whether `choice` was taken for a slice that was accepted before: no question about that
+    slice comes any more, so the next one about the feature asks for it. */
+const isLate = (ask: NightAsk, choice: Choice): boolean => {
+	const slice = sliceOf(ask, choice);
+	return slice !== undefined && acceptedAt(ask.home, slice) > 0;
+};
+
+/** The choices of the feature that the developer has not answered: those the question is
+    about (`own`), and those of its other slices. */
 const choicesFor = (ask: NightAsk) => {
 	const { choices, problems } = readChoices(ask.commonDir);
-	const own = choices.filter((one) => isAbout(ask, one) && !isKept(one));
+	const { feature } = ask;
+	const left = choices.filter(
+		(one) => isAbout({ ...ask, slices: feature.slices }, one) && !isKept(one),
+	);
+	const isOwn = (one: Choice) => isAbout(ask, one) || isLate(ask, one);
 	const rank = ({ kind }: Choice): number => KINDS.indexOf(kind);
+	const sorted = left.toSorted((a, b) => rank(a) - rank(b) || a.n - b.n);
 	return {
-		own: own.toSorted((a, b) => rank(a) - rank(b) || a.n - b.n),
+		own: sorted.filter(isOwn),
+		others: sorted.filter((one) => !isOwn(one)),
+		all: choices.filter((one) => one.feature === feature.slug),
 		problems,
 	};
 };
@@ -112,28 +133,72 @@ const textOf = (ask: NightAsk, choice: Choice): string => {
 		ruling?.ruled === "turn"
 			? ` (you turned this one round, to: ${ruling.to})`
 			: "";
-	return `${LEAD[kind]} #${n} taken in the night without you${turned}: ${what}${/[?!]$/.test(what) ? "" : "."} Taken: ${took}. Instead of: ${instead.join(" | ")}. Why: ${why}. To undo it: ${undo}; ${restingOn(ask, choice)}.`;
+	return `${LEAD[kind]} #${n} taken in the night without you${turned}: ${sentence(what)} Taken: ${took}. Instead of: ${instead.join(" | ")}. Why: ${why}. To undo it: ${undo}; ${restingOn(ask, choice)}.`;
 };
 
 /** What a slice that was built without its approval is (run-trial.ts), said with it. */
 const trialText = (
-	{ root }: NightAsk,
-	{ id, build_branch: branch }: SliceView,
+	{ root, feature: { slices } }: NightAsk,
+	{ id, build_branch: branch = "" }: SliceView,
 ): string => {
 	const run = readGit(root, ["rev-parse", "--short=7", `refs/heads/${branch}`]);
-	const at = run.ok
-		? `the work on it stands on the branch ${branch} at ${run.stdout.trim()}`
-		: `the branch ${branch} it was built on is gone`;
-	return `${id} is a trial of the night: you have not approved its contract, and ${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.`;
+	const lead = `${id} is a trial of the night: you have not approved its contract, and`;
+	if (!run.ok)
+		return `${lead} the branch ${branch} it was built on is gone, so a yes to the contract builds it anew.`;
+	const at = `${lead} the work on it stands on the branch ${branch} at ${run.stdout.trim()}`;
+	const { id: before, build_branch: home = "" } =
+		slices[slices.findIndex((slice) => slice.id === id) - 1] ?? {};
+	const isOn = ["merge-base", "--is-ancestor", home, branch];
+	return home === "" || readGit(root, isOn).ok
+		? `${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.`
+		: `${at}, but it was built on an old ${before}, which changed since. A yes to the contract puts that work on the ${before} of now and accepts nothing: all its proofs are owed again.`;
+};
+
+/** `what` as a sentence. */
+const sentence = (what: string): string =>
+	/[?!]$/.test(what) ? what : `${what}.`;
+
+/** One text for the choices of other slices: each comes in full with its own slice. */
+const othersText = (others: readonly Choice[]): readonly string[] => {
+	if (others.length === 0) return [];
+	const each = others.map(
+		({ n, slice, kind, what, took }) =>
+			`#${n} (${slice}, ${kind}): ${sentence(what)} Taken: ${took}.`,
+	);
+	return [
+		`Taken in the night for other slices, and not answered yet: ${each.join(" ")}`,
+	];
+};
+
+/** What the list of choices cannot tell: only a session itself records what it chose. */
+const workText = (ask: NightAsk, all: readonly Choice[]): readonly string[] => {
+	const { home, feature, slices, tip } = ask;
+	const times = (slices.length > 0 ? slices : feature.slices).map((slice) =>
+		acceptedAt(home, slice),
+	);
+	const { hasTurns, unexplained } = nightWork(ask, {
+		...{ feature: feature.slug, tip, seen: Math.max(0, ...times) },
+		chosen: all.map(({ at }) => Date.parse(at)),
+	});
+	if (!hasTurns) return [];
+	const lead =
+		"The night's choices are listed as its sessions recorded them, so one that a session left out is not here.";
+	return unexplained.length === 0
+		? [lead]
+		: [
+				`${lead} These commits of the night belong to no slice and to no recorded choice, so look at them: ${unexplained.join("; ")}.`,
+			];
 };
 
 /** What the question must tell of the night: what is a trial, then one text for each
-    choice. */
+    choice that it is about, those of other slices, and what no list tells. */
 export const nightNotes = (ask: NightAsk): string[] => {
-	const { own, problems } = choicesFor(ask);
+	const { own, others, all, problems } = choicesFor(ask);
 	return [
 		...ask.slices.filter(isTrial).map((slice) => trialText(ask, slice)),
 		...own.map((choice) => textOf(ask, choice)),
+		...othersText(others),
+		...workText(ask, all),
 		...problems.map(
 			(why) =>
 				`A choice of the night cannot be read, so look at its file before you say yes: ${why}.`,
@@ -153,24 +218,61 @@ const contractNow = (ask: NightAsk, choice: Choice): string | null => {
 };
 
 /** Whether nothing changed since the developer turned `choice` round: the contract is the
-    same, and the commit asked about was there then. */
+    same, and the work was there then: the commit asked about, or for a choice of another
+    slice the one where that slice stands. */
 const isUnchanged = (ask: NightAsk, choice: Choice): boolean => {
 	const { ruling } = choice;
 	if (ruling?.ruled !== "turn") return false;
 	if (ruling.contract !== contractNow(ask, choice)) return false;
-	if (ask.tip === null || ruling.commit === null) return true;
-	const args = ["merge-base", "--is-ancestor", ask.tip, ruling.commit];
+	const slice = sliceOf(ask, choice);
+	const isAsked = slice === undefined || ask.slices.includes(slice);
+	const tip = isAsked ? ask.tip : tipOf(ask.root, slice.build_branch);
+	if (tip === null || ruling.commit === null) return true;
+	const args = ["merge-base", "--is-ancestor", tip, ruling.commit];
 	return readGit(ask.root, args).ok;
 };
 
-/** The product choices that come before the developer's yes: those they said nothing of
-    yet (`open`), and those they turned round and nobody changed since (`turned`). */
+/** What changed since the developer turned `choice` round, in words: the contract, and each
+    commit with its files. Whether that is what they wanted, only they can say. */
+export const changedSince = (cwd: string, choice: Choice): string => {
+	const file = fileOfChoice(cwd, choice);
+	const ask = file === null ? null : askFor(readStatus(cwd), file);
+	const { ruling } = choice;
+	if (ask === null || ruling?.ruled !== "turn")
+		return "nothing that can be told";
+	const contract =
+		ruling.contract === contractNow(ask, choice) ? [] : ["its contract"];
+	const said = [...contract, ...commitsAfter(ask, ruling.commit)];
+	return said.length === 0 ? "nothing" : said.join("; ");
+};
+
+/** The commits after `from` up to the one asked about: `abc1234 subject (files)`. */
+const commitsAfter = (
+	{ root, tip }: NightAsk,
+	from: string | null,
+): readonly string[] => {
+	if (from === null || tip === null) return [];
+	const names = ["--format=%x00%h %s", "--name-only", "--reverse"];
+	const run = readGit(root, ["log", ...names, `${from}..${tip}`, "--"]);
+	if (!run.ok) return ["commits that git cannot list"];
+	const all = run.stdout
+		.split("\0")
+		.map((one) => one.split("\n").filter((line) => line !== ""))
+		.filter((lines) => lines.length > 0)
+		.map(([subject, ...files]) => `${subject} (${files.join(", ")})`);
+	const more = all.length > SHOWN ? [`and ${all.length - SHOWN} more`] : [];
+	return [...all.slice(0, SHOWN), ...more];
+};
+
+/** The product choices that come before the developer's yes: those that need their word
+    (`open`), since they said nothing yet, or turned them round and something changed; and
+    those they turned round and nobody changed since (`turned`). */
 export const waitingChoices = (
 	ask: NightAsk,
 ): { readonly open: readonly Choice[]; readonly turned: readonly Choice[] } => {
 	const product = choicesFor(ask).own.filter(({ kind }) => kind === "product");
 	return {
-		open: product.filter(({ ruling }) => ruling === null),
+		open: product.filter((choice) => !isUnchanged(ask, choice)),
 		turned: product.filter((choice) => isUnchanged(ask, choice)),
 	};
 };
@@ -181,7 +283,7 @@ export const choiceStop = (ask: NightAsk): string | null => {
 	const named = (all: readonly Choice[]): string =>
 		all.map(({ n }) => `#${n}`).join(", ");
 	if (open.length > 0)
-		return `the night took a product choice (${named(open)}) that the developer has neither kept nor turned round: odin run asks them, one at a time`;
+		return `a product choice of the night (${named(open)}) waits for the developer's word: odin run asks them, one at a time`;
 	return turned.length > 0
 		? `the developer turned a product choice of the night round (${named(turned)}), and nothing changed since: odin run gives that change to a session`
 		: null;

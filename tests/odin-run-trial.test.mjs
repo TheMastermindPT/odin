@@ -86,6 +86,13 @@ describe("the night builds a contract that nobody approved", () => {
 			},
 		],
 		[
+			"an example changed after all three read it",
+			(w) => {
+				intentReviews(w);
+				put(w.main, S2, s2Text(w).replace("1 -> 1", "1 -> 2"));
+			},
+		],
+		[
 			"a reader did not finish",
 			(w) => intentReviews(w, ROLES, { inspection: "incomplete" }),
 		],

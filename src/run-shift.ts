@@ -25,9 +25,10 @@ import {
 } from "./run-night.ts";
 import { type Said, standingWord } from "./run-said.ts";
 import type { Plan } from "./run-step.ts";
-import { isOpenTrial, openTrial, trialSlice } from "./run-trial.ts";
+import { hasTrial, openTrial, trialSlice } from "./run-trial.ts";
 import { headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
+import { placeOf } from "./trial-branch.ts";
 
 type Run = {
 	readonly repo: Repo;
@@ -125,10 +126,10 @@ export class NightShift {
 
 	/** What goes on when `plan` is the approval of the next slice's contract: what a slice
 	    before it owes, a session that has the contract reviewed, or the slice as a trial
-	    (run-trial.ts). Null when only the developer can go on. */
+	    (run-trial.ts). Null when only the developer can go on, as with a trial that was
+	    built on an old commit: nothing more is built on that. */
 	#trial(plan: Plan): Plan | null {
-		const { repo, log, isDry } = this.#run;
-		const { root } = repo;
+		const { root } = this.#run.repo;
 		const id = trialSlice(plan);
 		// A product choice that they turned round comes before the work on it.
 		if (id === null || plan.choices.turned.length > 0) return null;
@@ -136,17 +137,27 @@ export class NightShift {
 			"--suppose-accepted",
 			...["--suppose-approved", id],
 		);
-		const label = `${plan.feature} ${id}`;
-		if (step.label !== label || isOpenTrial(root, id))
-			return nightPlan(root, step);
-		if (step.state !== "build-owed") return null;
-		if (!isContractRead(repo, log.read().turns, label))
-			return reviewContract(root, plan);
-		return isDry ? step : this.#openTrial(plan, id);
+		if (step.label !== `${plan.feature} ${id}`) return nightPlan(root, step);
+		const trial = hasTrial(root, id);
+		if (trial === "open") return nightPlan(root, step);
+		if (trial === "old" || step.state !== "build-owed") return null;
+		return this.#isRead(id)
+			? this.#openTrial(plan, id, step)
+			: reviewContract(root, plan);
 	}
 
-	#openTrial(plan: Plan, id: string): Plan | null {
-		const { repo, say } = this.#run;
+	/** Whether every reviewer read the contract of the slice `id` as it stands. */
+	#isRead(id: string): boolean {
+		const { repo } = this.#run;
+		const place = placeOf(repo.root, id);
+		return place !== null && isContractRead(repo, place.file);
+	}
+
+	/** Opens the trial of the slice `id`, and gives its first step; a dry run gives `step`,
+	    what that would be. */
+	#openTrial(plan: Plan, id: string, step: Plan): Plan | null {
+		const { repo, say, isDry } = this.#run;
+		if (isDry) return step;
 		const part = { label: `${plan.feature} ${id}`, stage: "trial" };
 		const opened = openTrial(repo.root, id);
 		if ("why" in opened) {

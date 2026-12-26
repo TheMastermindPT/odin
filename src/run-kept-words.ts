@@ -50,6 +50,11 @@ export const keptWords = (
 		const summary = `${label}: "${choice}" ${why}, so ${id} is still open, and odin run asks it again`;
 		return { summary, text: `NO CHOICE: ${summary}\n`, next };
 	}
+	if (kept.done !== null) {
+		const summary = `${label}: as the developer chose, ${kept.done}`;
+		const text = `DONE: ${summary}\nIts contract still waits for them: revise it, or defer the slice, as they say\n`;
+		return { summary, text, next };
+	}
 	const isOurs = state === NIGHT_CHOICE || isCarriedOut(state);
 	const then = isOurs
 		? `Go on with ${words}, which does it`

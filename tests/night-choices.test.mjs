@@ -3,20 +3,23 @@
 // question where the developer says yes, never only in a list; and one that cannot be read
 // is told.
 
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { runCli } from "../src/cli.ts";
 import {
 	commit,
+	INTENT,
 	next,
 	odin,
 	passedAt,
+	review,
 	S1,
 	S2,
 	short,
 	sliceText,
+	validation,
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { nightOff, nightOn } from "./helpers/run-window.mjs";
@@ -25,7 +28,10 @@ import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-night-choices-");
-afterEach(clean);
+afterEach(() => {
+	vi.unstubAllEnvs();
+	clean();
+});
 
 const TOLD = {
 	slice: "s1",
@@ -87,17 +93,86 @@ describe("a choice that the night took", () => {
 	);
 
 	it(
-		"is told no more once the slice was accepted after it, and never with another slice",
+		"is told no more once the slice was accepted after it; one of another slice is told shortly",
 		() => {
 			const w = proven();
 			took(w.dir);
 			put(w.dir, S2, sliceText({ contracts: ["s2-v1"], status: "in-review" }));
-			expect(notesOf(w.dir)).toEqual([]);
+			expect(notesOf(w.dir)).toEqual([
+				"Taken in the night for other slices, and not answered yet: #1 (s1, finding): The sum drops the last item. Taken: sum every item.",
+			]);
 			recordAcceptance(w.s1, w.Y, w.dir);
 			took(w.dir, { slice: "s2", what: "How a row is named" });
 			expect(notesOf(w.dir)).toEqual([
-				expect.stringContaining("How a row is named"),
+				expect.stringMatching(/^Finding #2 .*How a row is named/),
 			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"taken after the slice was accepted, it still comes before the pull request",
+		() => {
+			const w = proven();
+			recordAcceptance(w.s1, w.Y, w.dir);
+			review(w.dir, "r", { branch: "feat/s1", commit: w.Y });
+			validation(w.dir, "v", { parent: INTENT, verdict: "pass" });
+			expect(next(w.dir).envelope.next).toContain("/odin:pr");
+			took(w.dir, { what: "The total is a string" });
+			expect(notesOf(w.dir)[0]).toContain("The total is a string");
+			expect(next(w.dir).envelope.next).toContain("/odin:pr");
+			took(w.dir, { kind: "product", what: "Do old files stay readable?" });
+			const { envelope } = next(w.dir);
+			expect(envelope.next).not.toContain("/odin:pr");
+			expect(envelope.data).toMatchObject({
+				state: "night-choice",
+				who: "human",
+				night_choices: { open: [2] },
+			});
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"that no session recorded shows as the commits of the night which nothing explains",
+		() => {
+			const w = proven();
+			const at = (seconds) => Date.now() + seconds * 1000;
+			/** A turn of `stage` in the night, from 5 s ago to 5 s ahead. */
+			const turnOf = (label, stage) => {
+				const step = { id: stage, turn: 1, label, stage, next: "n", key: "k" };
+				const folder = join(commonDirOf(w.dir), "odin", "run", stage);
+				mkdirSync(folder, { recursive: true });
+				const lines = [
+					{ event: "starting", since: at(-5), night: true, ...step },
+					{
+						...{ event: "ended", id: stage, turn: 1, outcome: "finished" },
+						at: new Date(at(5)).toISOString(),
+					},
+				];
+				const text = lines.map((line) => JSON.stringify(line)).join("\n");
+				writeFileSync(join(folder, "steps.jsonl"), text);
+			};
+			turnOf("alpha", "deep-review");
+			const fix = commit(w.dir, "src/a.mjs", "fixed\n", "a silent fix");
+			passedAt(w.dir, fix, { base: w.X });
+			const [note] = notesOf(w.dir);
+			expect(note).toContain("listed as its sessions recorded them");
+			expect(note).toContain(`${short(fix)} a silent fix`);
+			took(w.dir, { kind: "procedure" });
+			expect(notesOf(w.dir).join(" ")).not.toContain("a silent fix");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"can be recorded after the night by a session whose turn began in it",
+		() => {
+			const { dir } = proven();
+			nightOff(dir);
+			vi.stubEnv("ODIN_RUN", "1");
+			vi.stubEnv("ODIN_RUN_NIGHT", "1");
+			expect(took(dir).exitCode).toBe(0);
 		},
 		TIMEOUT,
 	);

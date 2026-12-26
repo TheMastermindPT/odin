@@ -2,14 +2,20 @@
 // waiting for its acceptance, s2 planned, and what the sessions and the readers of a night
 // leave of s2.
 
-import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { expect } from "vitest";
 import { recordApproval } from "../../skills/_shared/approval.mjs";
-import { reviewShard } from "../../skills/_shared/review-record.mjs";
 import { contractHash } from "../../skills/_shared/test-contract.mjs";
 import { commit, odin, passedAt, S1, S2, sliceText } from "./next-fixtures.mjs";
-import { ROLES, reviewedAt } from "./review-fixtures.mjs";
+import {
+	packetIn,
+	ROLES,
+	reportOf,
+	reviewedAt,
+	runHook,
+	stopped,
+} from "./review-fixtures.mjs";
 import {
 	answered,
 	atCall,
@@ -18,7 +24,7 @@ import {
 	run,
 	twoWorktrees,
 } from "./run-window.mjs";
-import { commonDirOf, git, put } from "./status.mjs";
+import { git, put } from "./status.mjs";
 
 export const TRIAL = "trial/alpha-s2";
 export const DOC = {
@@ -45,21 +51,20 @@ export const waitingWorld = (root, { night = true, later = "[s2]" } = {}) => {
 	return { ...w, X, Y };
 };
 
-/** What the hook keeps of a review of the contract of s2, by each of `roles`. */
+/** The packet of the contract of s2 as it stands, and a report of each of `roles` on it,
+    by the real command and the real hook. */
 export const intentReviews = (w, roles = ROLES, fields = {}) => {
-	const file = reviewShard(commonDirOf(w.dir), w.dir);
-	mkdirSync(dirname(file), { recursive: true });
-	for (const role of roles)
-		appendFileSync(
-			file,
-			`${JSON.stringify({
-				...{ schema: 1, at: new Date().toISOString(), kind: "review", role },
-				...{ agent_id: role, via: "stop", packet_sha256: null, mode: "intent" },
-				...{ candidate: null, read: "unknown-packet", result: "read" },
-				...{ doubt: null, inspection: "complete", blockers: 0, concerns: 1 },
-				...{ suggestions: 0, needs_run: 0, ...fields },
-			})}\n`,
-		);
+	const { envelope } = odin(w.dir, [
+		...["packet", "--mode", "intent"],
+		...["--slice-file", join(w.main, S2), "--slice", "s2-v1"],
+	]);
+	const { rendered, packet_sha256: sha } = envelope.data;
+	const packet = packetIn(rendered, sha, "none");
+	for (const role of roles) {
+		const report = reportOf(role, packet, { mode: "intent", ...fields });
+		const { status, stderr } = runHook(w.dir, stopped(w.dir, role, report));
+		expect([status, stderr]).toEqual([0, ""]);
+	}
 };
 
 /** The nth call writes the contract of s2, and `review` is what its readers said. */
