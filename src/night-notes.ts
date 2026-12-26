@@ -263,8 +263,8 @@ export const nightLead = (ask: NightAsk, branch: string): string | null => {
 	return `${says} The app in ${root} now holds the night's work on ${ids} too, since ${branch} is checked out there: git switch ${own} shows ${slice.id} alone.`;
 };
 
-/** What the readers of the contract of `slice` named as open and `all`, the recorded
-    choices, are fewer than. Told like a choice: until the slice is accepted. What was read
+/** What the readers of the contract of `slice` named as open and none of `all`, the
+    recorded choices, clearly answers. Told like a choice: until the slice is accepted. What was read
     by day was told then, unless the night built on it without an approval. */
 const readersText = (
 	{ commonDir, home }: NightAsk,
@@ -277,7 +277,7 @@ const readersText = (
 	const seen = acceptedAt(home, slice);
 	return namedText({
 		...{ commonDir, home, id, file },
-		recorded: all.filter((one) => one.slice === id).length,
+		recorded: all.filter((one) => one.slice === id).map(({ what }) => what),
 		isTold: ({ at, night }) =>
 			(night || isTrial(slice)) && Date.parse(at) > seen,
 	});

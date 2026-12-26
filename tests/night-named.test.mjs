@@ -45,12 +45,13 @@ const morning = (prose, { isNight = false } = {}) => {
 	return w;
 };
 const notesOf = (w) => next(w.dir).envelope.data.decision_notes.join(" ");
-/** The night records a small choice for s2. */
-const took = (w) => {
+/** The night records the choice `what` of `kind` for s2. */
+const took = (w, what, kind = "product") => {
 	vi.stubEnv("ODIN_RUN", "1");
 	vi.stubEnv("ODIN_RUN_NIGHT", "1");
-	const given = ["--slice=s2", "--kind=procedure", "--rests-above=no"];
-	const said = ["--what=a", "--took=b", "--instead=c", "--why=d", "--undo=e"];
+	const given = ["--slice=s2", `--kind=${kind}`, "--rests-above=no"];
+	const said = [`--what=${what}`, "--took=b", "--instead=c", "--why=d"];
+	said.push("--undo=e");
 	const { exitCode, text } = runCli(["night", "took", ...given, ...said], {
 		cwd: w.dir,
 	});
@@ -72,18 +73,24 @@ describe("small choices that only the readers named", () => {
 			expect(question).toContain(`${LEAD}, in their own words: ${TIES}`);
 			expect(question.split(TIES)).toHaveLength(2);
 			expect(question).toContain(EMPTY);
-			expect(question).toContain("The night recorded none of these choices");
+			expect(question).toContain("No recorded choice of the night is clearly");
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"are told while fewer were recorded, and not once as many were",
+		"are told whatever else was recorded, until a recorded choice is about the same",
 		() => {
 			const w = morning([small(TIES), "", small(EMPTY)]);
-			took(w);
-			expect(notesOf(w)).toContain("recorded only 1 of these choices");
-			took(w);
+			took(w, "The sum drops the last item", "finding");
+			took(w, "What the header shows on a phone");
+			took(w, "The order of the columns");
+			expect(notesOf(w)).toContain(`in their own words: ${TIES}`);
+			expect(notesOf(w)).toContain(EMPTY);
+			took(w, "What does an empty field show, and what shows it?");
+			expect(notesOf(w)).toContain(TIES);
+			expect(notesOf(w)).not.toContain(EMPTY);
+			took(w, "The order of TWO entries with the same date", "procedure");
 			expect(notesOf(w)).not.toContain(LEAD);
 		},
 		TIMEOUT,

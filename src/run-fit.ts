@@ -9,8 +9,7 @@
 //   notes   what the developer has to judge (question-notes.ts).
 // The lead is cut first. Then, by day, the end of the question, before the notes. After a
 // night the notes first lose what is not at stake, since what a yes approves is in the
-// list; and then the list. Whatever is cut but the lead, the question says so, and where
-// the whole is.
+// list; and then the list. Whatever is cut, the question says so, and where the whole is.
 //
 // Importable: fitted, cutBetween, Words.
 
@@ -38,6 +37,8 @@ const TEXT_MIN = 160;
 const LISTED_MIN = 200;
 /** A lead with less room than this says nothing. */
 const LEAD_MIN = 60;
+const LEAD_CUT = " (the rest is in its slice file)";
+const LEAD_GONE = "What it does is in its slice file.";
 
 const CUT_SAID = " (cut: odin next in that worktree says the rest)";
 
@@ -74,9 +75,15 @@ const withRest = (text: string, files: string, notes: string): string => {
 	return `${asked}${/[.?!)]$/.test(asked) ? "" : "."} ${notes}`;
 };
 
-/** The lead in what is left of the room, on a line of its own; "" for one with too little. */
-const leadIn = (lead: string | null, room: number): string =>
-	lead === null || room < LEAD_MIN ? "" : `${cutEnd(lead, room - 1)}\n`;
+/** The lead in what is left of the room, on a line of its own, and where the rest of it is;
+    only that when there is too little for more, and "" when not even that fits. */
+const leadIn = (lead: string | null, room: number): string => {
+	if (lead === null) return "";
+	if (lead.length < room) return `${lead}\n`;
+	const kept = room - LEAD_CUT.length - 1;
+	if (kept >= LEAD_MIN) return `${cutEnd(lead, kept)}${LEAD_CUT}\n`;
+	return LEAD_GONE.length < room ? `${LEAD_GONE}\n` : "";
+};
 
 type Try = { readonly notes: string; readonly least: number };
 

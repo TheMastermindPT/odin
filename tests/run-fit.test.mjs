@@ -48,6 +48,19 @@ describe("a question after a night", () => {
 		expect(text).toContain(listed(8));
 		expect(text).toContain(HAND);
 		expect(text).not.toContain("shortened");
+		expect(text).toMatch(
+			/^(?:word )+word\.\.\. \(the rest is in its slice file\)\nshop s2: /,
+		);
+	});
+
+	it("says where it stands what the slice does, when nothing of it fits", () => {
+		const text = ask({
+			text: listed(11),
+			notes: [HAND],
+			lead: "word ".repeat(99),
+		});
+		expect(text).toContain(listed(11));
+		expect(text).toMatch(/^What it does is in its slice file\.\nshop s2: /);
 	});
 
 	it("keeps what may be the developer's own and every promise, and drops tails of notes", () => {

@@ -30,9 +30,26 @@ const linesOf = (reports: readonly OpenReport[]): readonly string[] => [
 	).values(),
 ];
 
-/** The most choices that one of `reports` counts. */
-const mostIn = (reports: readonly OpenReport[]): number =>
-	Math.max(0, ...reports.map(({ count, lines }) => count ?? lines.length));
+const WORD_MIN = 4;
+
+const wordsIn = (text: string): readonly string[] => keyOf(text).split(" ");
+
+/** Whether the recorded choice about `what` is clearly the one that the line `said` names:
+    it has every longer word of what is open there, and two at least. In doubt it is not, so
+    the line is shown: a number of choices says nothing of what they are about. */
+const isAnswer = (said: string, what: string): boolean => {
+	const [open = ""] = said.split(" - ");
+	const asked = wordsIn(open).filter((word) => word.length >= WORD_MIN);
+	const has = new Set(wordsIn(what));
+	return asked.length > 1 && asked.every((word) => has.has(word));
+};
+
+/** The most choices that one of `reports` counts and gives no line for. */
+const silentIn = (reports: readonly OpenReport[]): number =>
+	Math.max(
+		0,
+		...reports.map(({ count, lines }) => (count ?? 0) - lines.length),
+	);
 
 type About = {
 	readonly commonDir: AbsPath;
@@ -41,14 +58,14 @@ type About = {
 	readonly id: string;
 	/** The slice file, from `home`. */
 	readonly file: string;
-	/** How many choices the night recorded for the slice. */
-	readonly recorded: number;
+	/** What each choice that the night recorded for the slice is about. */
+	readonly recorded: readonly string[];
 	/** Whether a report counts: by when it was made, and whether at night. */
 	readonly isTold: (report: OpenReport) => boolean;
 };
 
-/** What the question about the slice tells of the choices that its readers named, when the
-    night recorded fewer; empty for nothing. */
+/** What the question about the slice tells of the choices that its readers named and that
+    no recorded one clearly answers; empty for nothing. */
 export const namedText = ({
 	commonDir,
 	home,
@@ -64,22 +81,21 @@ export const namedText = ({
 			`What a reader of the contract of ${id} named as open cannot be read, so look at its file: ${path}.`,
 	);
 	const told = reports.filter(isTold);
-	const lines = linesOf(told);
-	const named = Math.max(lines.length, mostIn(told));
-	if (named <= recorded) return unread;
-	const words = lines.map((line) => cutEnd(line, LINE_MAX));
-	const silent = named - lines.length;
+	const lines = linesOf(told).filter(
+		(line) => !recorded.some((what) => isAnswer(line, what)),
+	);
+	const silent = silentIn(told);
 	const all = [
-		...words,
+		...lines.map((line) => cutEnd(line, LINE_MAX)),
 		...(silent > 0 ? [`${silent} that they only counted`] : []),
 	];
+	if (all.length === 0) return unread;
 	const said = listed(all, {
 		max: LIST_MAX,
 		more: (n) => `and ${n} more, in the files of odin/night/readers`,
 	});
-	const kept = recorded === 0 ? "none" : `only ${recorded}`;
 	return [
-		`The readers of the contract of ${id} named what it leaves open, in their own words: ${said}. The night recorded ${kept} of these choices, so look at them.`,
+		`The readers of the contract of ${id} named what it leaves open, in their own words: ${said}. No recorded choice of the night is clearly about these, so look at them.`,
 		...unread,
 	];
 };

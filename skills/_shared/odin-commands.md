@@ -748,8 +748,9 @@ The last says whether a slice built on this one would have to be done again if t
 turned round (stored data, a name or rule other slices use, a promise across screens); left
 out, a choice of any kind counts as `yes`. It is told in
 `decision_notes` and in the question about its slice, with how many commits
-rest on it; `odin night choices` lists them all. When the readers of a contract named more
-open choices, small ones too, than the night recorded, that question holds their own lines.
+rest on it; `odin night choices` lists them all. What the readers of a contract
+named as open, small ones too, stands there in their own lines, unless a recorded choice is
+clearly about the same.
 
 A question that such a session asks all the same gets those rules from `odin run`, not an
 answer. One that it puts aside, or asks again, stays open, and that feature stops. The run
