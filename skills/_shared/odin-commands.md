@@ -658,6 +658,13 @@ a pass. `mutmut` selects mutants by name rather than by file, so it cannot be sc
 with `{files}` directly: point `mutation.command` at a project script that takes
 `{files}` and names their mutants.
 
+Once no more fixes are due, `odin next` names in a `mutation:` diagnostic the production
+files of the feature that no recorded run judged as they are now, as after a fix round, with
+the command to run. It is no step and no question: run it before validation ends. A project
+with no `mutation.command` and no recorded run of a mutation tool hears nothing. A run that
+ended with an error is named too: read its report, since surviving mutants and a broken tool
+can end alike.
+
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without
 the queue. Prefer a background Bash call: the wait and the run together can outlast a

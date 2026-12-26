@@ -134,10 +134,10 @@
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 23996,
+		"skill_md_bytes": 24180,
 		"references_bytes": 4942,
-		"total_bytes": 28938,
-		"est_tokens": 7235
+		"total_bytes": 29122,
+		"est_tokens": 7281
 	},
 	{
 		"skill": "wayfinder",

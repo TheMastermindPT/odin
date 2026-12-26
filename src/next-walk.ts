@@ -26,6 +26,7 @@
 import { isSettled } from "./acceptance-state.ts";
 import { workBefore } from "./fix-base.ts";
 import { suiteStop } from "./hand-merge.ts";
+import { tellMutation } from "./mutation-owed.ts";
 import {
 	buildOwed,
 	type Call,
@@ -51,6 +52,7 @@ import {
 	type Step,
 	short,
 	step,
+	Unsure,
 	unsure,
 } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
@@ -589,7 +591,20 @@ class FeatureWalk {
 			later: laterSlice(this.r, this.feature),
 			isSupposed: this.suppose.accepted,
 		};
-		return { step: postBuild(this.r.chainLook, end), where };
+		const step = postBuild(this.r.chainLook, end);
+		const { doc, head } = end;
+		tellMutation(this.r, { doc, base: this.wholeBase(range), head }, step);
+		return { step, where };
+	}
+
+	/** The base of the whole feature, or that of its last slice when nothing tells it. */
+	wholeBase({ base, candidate }: Range): string {
+		try {
+			return this.featureBase(candidate);
+		} catch (error) {
+			if (error instanceof Unsure) return base;
+			throw error;
+		}
 	}
 }
 
