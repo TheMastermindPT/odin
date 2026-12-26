@@ -224,8 +224,8 @@ describe("a trial that the developer does not want", () => {
 		() => {
 			const w = morning();
 			accept(w, S1, w.Y);
-			const stop = run(w);
 			git(w.dir, "switch", "-q", "feat/s1");
+			const stop = run(w);
 			const other = join(w.main, "..", "third");
 			git(w.main, "worktree", "add", "-q", other, TRIAL);
 			const refused = pick(w, stop, "3. Drop the trial");
