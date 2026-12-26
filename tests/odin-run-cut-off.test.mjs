@@ -4,7 +4,8 @@
 // `claude` is never called.
 
 import { rmSync } from "node:fs";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
+import { isStoppedByHand } from "../src/run-interrupted.ts";
 import { result, tool } from "./helpers/fake-claude.mjs";
 import { S1 } from "./helpers/next-fixtures.mjs";
 import { accept, pick, waitingWorld } from "./helpers/night-fixtures.mjs";
@@ -59,6 +60,30 @@ it.each([
 	},
 	TIMEOUT,
 );
+
+describe("a session whose process is gone", () => {
+	const HOUR = 60 * 60 * 1000;
+	const boot = Date.now() - 2 * HOUR;
+	/** One that began `began` hours after the start of the computer, and was found so
+	    `found` hours after it. */
+	const gone = (began, found, ended = "it stopped: its process is gone") => ({
+		step: { since: boot + began * HOUR },
+		ended,
+		endedAt: new Date(boot + found * HOUR).toISOString(),
+	});
+
+	it("went down with the computer when it began before the computer started", () => {
+		expect(isStoppedByHand(gone(-3, 1), boot)).toBe(false);
+	});
+
+	it.each([
+		["while the computer stayed on", gone(0.5, 1)],
+		["and was found so before that start", gone(-3, -2)],
+		["with a word of how it ended", gone(-3, 1, "it was cut off, exit 130")],
+	])("may have been stopped by the developer %s", (_, turn) => {
+		expect(isStoppedByHand(turn, boot)).toBe(true);
+	});
+});
 
 it(
 	"one that an error ended by day is resumed at night",

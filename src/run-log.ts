@@ -52,6 +52,8 @@ export type Step = Turn & {
 export type Newest = {
 	readonly step: Step;
 	readonly ended: string | null;
+	/** When that was noted (ISO); null when it did not end, or the line does not say. */
+	readonly endedAt: string | null;
 	readonly asked: string | null;
 	/** When it asked (ISO); null when it did not, or the line does not say. */
 	readonly askedAt: string | null;
@@ -179,7 +181,10 @@ const atEnd = (log: Log, line: Read): Log | null => {
 	if (line.event === "ended") {
 		const { acted } = line;
 		const hasActed = typeof acted === "boolean" ? acted : null;
-		const fields = { ended: String(line.outcome), hasActed, left };
+		const fields = {
+			...{ ended: String(line.outcome), endedAt: textOr(line.at) },
+			...{ hasActed, left },
+		};
 		return line.undelivered === true
 			? withoutNewest(log, fields)
 			: withEnd(log, fields);
@@ -208,6 +213,7 @@ const started = (log: Log, line: Read): Log => {
 	const newest: Newest = {
 		step: { id, turn, since, label, stage, next, key },
 		ended: null,
+		endedAt: null,
 		asked: null,
 		askedAt: null,
 		isAside: false,
