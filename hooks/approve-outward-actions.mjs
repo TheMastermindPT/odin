@@ -47,6 +47,10 @@
 // and an unknown place makes only firm relative targets ask, never a
 // best-effort argument.
 //
+// Commits and branch creations are judged in every folder they may run in: after
+// `cd <dir>;` that is also the folder before it, unless the `cd` cannot fail
+// (_sure-folder-change.mjs).
+//
 // In a session that `odin run` started (ODIN_RUN=1) it never asks: nobody sees that
 // session, so a prompt could reach no one.
 //
@@ -132,6 +136,11 @@ import {
 	commandBase,
 	isKnownReader,
 } from "./_shell-writes.mjs";
+import {
+	hasSureTarget,
+	markFirstChanges,
+	opensFolder,
+} from "./_sure-folder-change.mjs";
 
 // ---- command tokenizer -----------------------------------------------------------
 //
@@ -4042,6 +4051,7 @@ function walkInvocations(command, mode, cwd, wanted) {
 	const segments = tokenize(command, mode);
 	const problem = shellStateProblem(segments, mode);
 	if (problem) return { problem };
+	markFirstChanges(segments, mode, (name) => DIR_CHANGERS[mode].has(name));
 	const found = [];
 	let makesRepository = false;
 	forEachGitInvocation(segments, mode, cwd, (git) => {
@@ -4276,9 +4286,21 @@ function movedPlace(segment, mode, place) {
 	const { pending = [] } = place;
 	const before = eachPlace(place);
 	const moved = before.map((one) => onePlaceAfter(segment, mode, one));
-	const failed = moved.some((one, n) => one !== before[n]) ? before : [];
-	return withPlaces(moved, [...pending, ...failed]);
+	const mayFail =
+		moved.some((one, n) => one !== before[n]) &&
+		!isSureChange(segment, mode, [...moved, ...pending]);
+	return withPlaces(moved, [...pending, ...(mayFail ? before : [])]);
 }
+
+/** Can the directory change `segment`, which leaves `places`, not fail
+    (_sure-folder-change.mjs)? Only the commit and branch gates mark one. An earlier
+    change that may fail leaves more than one place, and none is sure after it. */
+const isSureChange = (segment, mode, places) =>
+	segment.firstChange === true &&
+	places.length === 1 &&
+	places[0].problem === undefined &&
+	hasSureTarget(segment, mode) &&
+	opensFolder(places[0].dir);
 
 /** The waiting places open again where a top-level `&&` list ends. A segment
     nested in a substitution ends no list of the command. */
