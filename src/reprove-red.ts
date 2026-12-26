@@ -359,6 +359,28 @@ const summaryOf = (result: ReproveResult): string => {
 	return `reprove-red ${result.outcome} at ${result.commit.slice(0, 12)}: ${named || "no named test"}${child}${old}`;
 };
 
+/** The most tests a summary names. */
+const NAMED_MAX = 5;
+
+/** Of a red call with several named tests, the ones it did not prove, since its verdict is
+    the worst of them: `2 of 5 tests not proven: <id>; <id>`. None for one test, or when
+    all are proven. */
+const unprovenOf = (
+	{ tests }: ReproveResult,
+	green: GreenHalf | null,
+): string[] => {
+	const left = tests.filter(
+		(test) =>
+			kindOf(test) !== "red" || green?.tests.get(test.id)?.state !== "green",
+	);
+	if (tests.length < 2 || left.length === 0) return [];
+	const more = left.length - NAMED_MAX;
+	const ids = left.slice(0, NAMED_MAX).map(({ id }) => id);
+	return [
+		`${left.length} of ${tests.length} tests not proven: ${ids.join("; ")}${more > 0 ? ` and ${more} more` : ""}`,
+	];
+};
+
 /** The helper's call, one its parser rejects thrown as a UsageError; `proof` tells the
     slice whose contract may name test support. */
 const openOf = (
@@ -701,7 +723,8 @@ const resultOf = (
 		0,
 		judgement.verdict === "changes-required" ? 0 : 1,
 	);
-	const { summary = [summaryOf(result), ...reason].join("; ") } = judgement;
+	const told = [summaryOf(result), ...reason, ...unprovenOf(result, green)];
+	const { summary = told.join("; ") } = judgement;
 	return {
 		status: "ok",
 		verdict,

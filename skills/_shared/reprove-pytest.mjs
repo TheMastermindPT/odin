@@ -13,26 +13,31 @@ const PYTEST_EXIT = {
 	4: "usage error",
 };
 
-/** A Python run's run line, from pytest's exit code. An exit 1 is red, and an exit 0
-    green, only when the report it promised can be read (`readable`). */
-const pytestRunLine = (code, readable) => {
-	if (code === 5) return "result: no-tests";
-	if (code === 0 || code === 1) {
-		if (!readable)
-			return `result: broken: exit ${code} (pytest: no readable report)`;
-		return code === 0 ? "result: green" : "result: red";
-	}
-	const why = Object.hasOwn(PYTEST_EXIT, code)
-		? PYTEST_EXIT[code]
-		: "unknown exit code";
-	return `result: broken: exit ${code} (pytest: ${why})`;
+/** The outcome of pytest's exit code, undefined when it proves nothing. An exit 1 is red,
+    and an exit 0 green, only when the report it promised can be read (`readable`). */
+const pytestOutcome = (code, readable) => {
+	if (code === 5) return "no-tests";
+	if (!readable) return undefined;
+	return { 0: "green", 1: "red" }[code];
 };
 
-/** The run line: pytest's meanings for a Python run, else non-zero is red. */
-export const codeRunLine = (code, { python, promisesReport, report }) =>
-	python
-		? pytestRunLine(code, !promisesReport || report.records !== undefined)
-		: `result: ${code === 0 ? "green" : "red"}`;
+const exitWhy = (code) => {
+	if (code === 0 || code === 1) return "no readable report";
+	return Object.hasOwn(PYTEST_EXIT, code)
+		? PYTEST_EXIT[code]
+		: "unknown exit code";
+};
+
+/** The run line: pytest's meanings for a Python run, else non-zero is red. `stop` tells why
+    a pytest run that proves nothing ended (pytest-stop.mjs), asked only then. */
+export const codeRunLine = (code, { python, promisesReport, report, stop }) => {
+	if (!python) return `result: ${code === 0 ? "green" : "red"}`;
+	const readable = !promisesReport || report.records !== undefined;
+	const outcome = pytestOutcome(code, readable);
+	if (outcome !== undefined) return `result: ${outcome}`;
+	const { why = exitWhy(code), detail } = stop();
+	return `result: broken: exit ${code} (pytest: ${why})${detail}`;
+};
 
 const CONFTEST_LOAD = "ImportError while loading conftest ";
 

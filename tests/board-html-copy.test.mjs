@@ -222,6 +222,17 @@ describe("odin board page: nothing that waits is missed", () => {
 		expect(waitingIn(plans([changed]))[0]).toContain("changed after it was");
 	});
 
+	it("a plan that a session repairs first asks for no yes, nor does the intent above it", () => {
+		const unread = { status: "in-review", approval: "none" };
+		const faulty = { ...unread, contract_faults: ["B1 repeats"] };
+		const of = (one) => {
+			const it = feature("glaze", [slice("s1", one)]);
+			return plans([{ ...it, intent: { ...it.intent, ...unread } }]);
+		};
+		expect(waitingIn(of(unread))[0]).toContain("no approval yet");
+		expect(waitingIn(of(faulty))).toEqual([]);
+	});
+
 	it("a flat brief that is ready and not approved waits", () => {
 		const brief = {
 			kind: "designs",

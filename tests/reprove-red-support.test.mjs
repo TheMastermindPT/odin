@@ -726,7 +726,9 @@ describe("real pytest: the issue's repro", () => {
 				);
 			expect
 				.soft(lastLine(without.lines))
-				.toBe("result: broken: exit 4 (pytest: usage error)");
+				.toBe(
+					"result: broken: exit 4 (pytest: a file did not load): tests/test_mod.py: ImportError on module tests.helpers; un-overlaid test-support file tests/helpers.py: re-run with --support tests/helpers.py",
+				);
 
 			const run = runHelper(call(supports("tests/helpers.py")), s.repo);
 			expect.soft(run.stderr).toBe("");

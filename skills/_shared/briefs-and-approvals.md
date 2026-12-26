@@ -69,6 +69,13 @@ exit 2, any other exit or an error message is a broken check, never a pass.
 An artifact's `content_hash` alone is not proof of code identity or of unchanged
 external references. Verify both when resuming or dispatching a reviewer.
 
+Run `odin approve check` before a first approval too, with the `--slice` options the
+record will get: before it says `ask` it makes the record's own checks, so the developer
+never approves a text that is then refused. Its `warning:` diagnostics refuse nothing:
+settle those about a contract not approved yet before you ask, and leave approved text as
+it is. A fix round's contract (`fix<N>`) only ever warns, so settle its warnings before
+its build.
+
 ## Building On The Approval
 
 The question that approves a slice contract also asks for its build, so the developer
@@ -141,7 +148,8 @@ with the accepted combined commit.
 
 The proofs are what `odin next` asks of a built slice: a passing preflight at that
 commit, and every red and pin the preflight lists, proven. `data.owed` names each missing
-one with the command that makes it, and making it is the agent's work. Run the call with
+one with the command that makes it (`run`), or with the place in the list, from 0, of the
+one whose command makes it too (`settled_by`); making it is the agent's work. Run the call with
 `--check` before asking the developer (put every sentence of its `data.decision_notes` in
 the question, such as the rows of a table that were red): it answers `ready` or the same refusal, and writes
 nothing. A slice whose own commit is followed only by judged commits (later slices with a

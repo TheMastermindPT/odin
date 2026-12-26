@@ -58,8 +58,19 @@ const ACCEPTANCE = schema.object(
 // `build_branch` only when the slice records one, `acceptance` only when there is a state
 // to show.
 const SLICE = schema.object(
-	{ id: str(), ...FILE, build_branch: str(), acceptance: ACCEPTANCE },
+	{
+		id: str(),
+		...FILE,
+		contract_faults: schema.array(str()),
+		build_branch: str(),
+		acceptance: ACCEPTANCE,
+	},
 	["id", ...Object.keys(FILE)],
+);
+
+const INTENT = schema.object(
+	{ ...FILE, contract_faults: schema.array(str()) },
+	Object.keys(FILE),
 );
 
 const FEATURE = schema.object({
@@ -69,7 +80,7 @@ const FEATURE = schema.object({
 	current: schema.boolean(),
 	branch: nullable(str()),
 	last_changed: nullable(str()),
-	intent: nullable(schema.object(FILE)),
+	intent: nullable(INTENT),
 	slices: schema.array(SLICE),
 });
 

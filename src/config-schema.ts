@@ -15,6 +15,7 @@
 // Importable: configSchema, configSchemaText.
 
 import {
+	AGENT_MODELS,
 	ALLOW_KEYS,
 	ARCHITECTURE_KEYS,
 	CONFIG_PATH,
@@ -26,6 +27,7 @@ import {
 	GUIDANCE_KEYS,
 	GUIDANCE_MODES,
 	MATURITY_LEVELS,
+	MODELS_KEYS,
 	MUTATION_KEYS,
 	NIGHT_KEYS,
 	RATCHET_DIRECTIONS,
@@ -154,6 +156,13 @@ const SUITE = closed("suite", SUITE_KEYS, {
 const MUTATION = closed("mutation", MUTATION_KEYS, {
 	command: orNull(schema.array(text())),
 });
+const MODELS = closed(
+	"models",
+	MODELS_KEYS,
+	Object.fromEntries(
+		MODELS_KEYS.map((role) => [role, schema.oneOfValues(AGENT_MODELS)]),
+	),
+);
 // The shape of a time of the day is the parser's alone.
 const NIGHT = closed("night", NIGHT_KEYS, { offer_from: text() });
 // The ranges of these numbers are the parser's alone.
@@ -225,6 +234,7 @@ export const configSchema = (): JsonSchema => ({
 			maturity: orNull(schema.oneOfValues(MATURITY_LEVELS)),
 			suite: orNull(SUITE),
 			mutation: orNull(MUTATION),
+			models: orNull(MODELS),
 		},
 		["version"],
 	),

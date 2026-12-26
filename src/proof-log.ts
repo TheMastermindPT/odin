@@ -324,18 +324,15 @@ const testLines = (
 		};
 	});
 
-/** The `--test` id of a `data.reprove_pin` line that runs on the candidate itself (`--base`
-    is its `--commit`): a test only that run can tell (slice-preflight.mjs unreadPins). */
-const candidateTest = (line: string): string[] => {
+/** The `--test` ids of a `data.reprove_pin` line that runs on the candidate itself (`--base`
+    is its `--commit`): tests only that run can tell (slice-preflight.mjs unreadPins). */
+const candidateTests = (line: string): string[] => {
 	const words = shellWords(line);
-	const after = (flag: string): string | undefined => {
-		const at = words.indexOf(flag);
-		return at === -1 ? undefined : words[at + 1];
-	};
-	const test = after("--test");
-	return test !== undefined && after("--base") === after("--commit")
-		? [test]
-		: [];
+	const end = words.indexOf("--");
+	const own = end === -1 ? words : words.slice(0, end);
+	const after = (flag: string): string[] =>
+		own.filter((_, at) => own[at - 1] === flag);
+	return after("--base")[0] === after("--commit")[0] ? after("--test") : [];
 };
 
 const preflightOf = (kind: ProofPlace["kind"], data: Data | null) =>
@@ -343,7 +340,7 @@ const preflightOf = (kind: ProofPlace["kind"], data: Data | null) =>
 		? {
 				findings: data.findings?.length ?? 0,
 				unchecked: data.unchecked?.length ?? 0,
-				unread: (data.reprove_pin ?? []).flatMap(candidateTest),
+				unread: (data.reprove_pin ?? []).flatMap(candidateTests),
 			}
 		: null;
 

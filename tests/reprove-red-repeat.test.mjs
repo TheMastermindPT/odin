@@ -360,7 +360,9 @@ describe("--repeat: each named test's runs combine into one bucket", () => {
 				[JS_ID, "failed"],
 				[JS_B2, "flaky"],
 			]);
-			expect(env.summary).toBe(`flaky red: ${JS_B2} red in 1/2 runs`);
+			expect(env.summary).toBe(
+				`flaky red: ${JS_B2} red in 1/2 runs; 1 of 2 tests not proven: ${JS_B2}`,
+			);
 		},
 		TEST_TIMEOUT,
 	);
@@ -517,23 +519,23 @@ describe("--repeat: a broken run stops the loop", () => {
 				steps: [{ code: 3, report: junit("") }, pyRed(PY_X), pyRed(PY_X)],
 				repeat: 3,
 			});
+			const stop =
+				"exit 3 (pytest: internal error): what pytest said is not kept here: read the log that odin reprove-red names in its output";
 			const result = resultOf(s);
 			expect(result).toMatchObject({
 				outcome: "broken",
-				broken: "repeat 1/3: exit 3 (pytest: internal error)",
+				broken: `repeat 1/3: ${stop}`,
 			});
 			expect(s.runs()).toHaveLength(1);
 			const lines = formatReproveRed(result).trimEnd().split("\n");
 			expect(lines.slice(-2)).toEqual([
-				"repeat 1/3: broken: exit 3 (pytest: internal error)",
-				"result: broken: repeat 1/3: exit 3 (pytest: internal error)",
+				`repeat 1/3: broken: ${stop}`,
+				`result: broken: repeat 1/3: ${stop}`,
 			]);
 			s.reset();
 			const { status, env } = judged(s);
 			expect(status).toBe(2);
-			expect(env.summary).toBe(
-				"run broken: repeat 1/3: exit 3 (pytest: internal error)",
-			);
+			expect(env.summary).toBe(`run broken: repeat 1/3: ${stop}`);
 		},
 		TEST_TIMEOUT,
 	);

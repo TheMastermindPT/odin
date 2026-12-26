@@ -89,6 +89,7 @@ const BY_ACTION: {
 	issue: () => "/odin:issue",
 	next: () => "odin next",
 	draft: draftNext,
+	"contract-invalid": (target) => `/odin:design ${target}`,
 	approve: (target) =>
 		`none (the developer approves ${target}; then odin approve record ${target})`,
 	"re-approve": (target) =>
@@ -110,6 +111,7 @@ const refusedNext = (data: Data, summary: string): string => {
 	const question = data.question as { readonly question: string } | null;
 	if (question !== null)
 		return `none (the developer answers: ${question.question})`;
+	// The first one always has its command (accept.ts owedShown).
 	const [first] = data.owed as readonly { readonly run: string }[];
 	if (first === undefined)
 		return `none (the developer settles the refusal: ${summary})`;

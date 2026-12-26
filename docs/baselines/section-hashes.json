@@ -2,9 +2,9 @@
 	"skills/_shared/briefs-and-approvals.md": {
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
 		"Feature Folder And Flat Brief Layout": "b5f317a7a0e7748e27ea0bdd5e927d76675246f7aa4f085d7afd18391390717c",
-		"Contract Identity And Approvals": "d627a2b79330c09e37c76ebb03de29b2d544eebcb43666b483c7939925256a4d",
+		"Contract Identity And Approvals": "87f8c005576b48fa7f3e553b59bd41d982fcc745c8336f7dd20e8fb5b5b9fa7f",
 		"Building On The Approval": "17d05b4b364c2c7ce71f9a3f5bb38b062726c31dfe63cdb30de119f569856233",
-		"Slice Candidate Acceptance": "9fdf24febee7871ad00351be9a90180e8de9f61cde8b003f59f353321d1f758e"
+		"Slice Candidate Acceptance": "5ed85214842efc4c14769aa02154beee0c1478c55723b4e2d2a4dda4f5f21cec"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
@@ -29,12 +29,13 @@
 		"Config And Paths In A Linked Worktree": "0d1d58df6baf4dc6d5513231cc0914ef9067e0c4c54e8e1a0c4c2ef4e54aaf99",
 		"Diagnostics, Status, And Decisions": "3720632fde2016a78a08fc9a85b46305583614b263c99eb2747486f5061db281",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
-		"Slice Acceptance": "7b5fabff13afd556bda1a2b6e6a23b883c2f8f52be2115abe91e0b8125635eaa",
+		"Slice Acceptance": "a35928b731c83dec0f7e0c4c6ffb74baf599d7c036779c2a608a16cf33930a3b",
 		"Proof Record": "78167b5626fd7eabfb16e3fd60061769a2f12e74667433e39ee35e9248f2f032",
 		"Both Halves Of A Red Proof": "7a2fb15e3923edbc51b6afa4d1a4525de014a610eb3289e5fd74625ff9d4433c",
+		"Several Tests In One Call": "e295ab075950e420db3dd2e6fb09be50b9138069806e2af91843cc4d93e9e776",
 		"Re-proof Links And Follow-Up Runs": "c9a7640f42fba3e4ba6006849db32736bf8e46930a0d019bb7869fec4098a250",
 		"The Developer's Decisions": "6990f9c44b528353a96884937d0ba3cb45373dc27f2d0079ea6cbc693eb483f6",
-		"Next Step": "e4270ddba7b2e27e04661ee451a490b40ebe3d7dcfe4dea4746bf2b8415324b7",
+		"Next Step": "4384a9543a755754397dda941aeee5594f62ba7de4ddcc71a0bc4849a3405b4f",
 		"Running The Steps": "5744246e63738144ff7432c5fb0d9350783b9e05b33a0059795ee838fffedeb6",
 		"Heavy Commands Take Turns": "daad6e9809875bd57e100c04c548b0c368a469c563bb64e87fea1bec8764f189",
 		"The Night": "510e26f2c7fb76b615bbba653fa0e8741c12bf470e2b90a4968010caedd49ec6",
@@ -43,7 +44,7 @@
 	},
 	"skills/_shared/review-and-integration.md": {
 		"(preamble)": "874ef73e84c6692ab5dfdbc5f126930915159956961d0e7a368b301f5b142974",
-		"Slice Preflight": "4c80e44367f88e3bdb9a351f18e941b859feafb51fcb9b98375df5f35f714f4d",
+		"Slice Preflight": "e883a1bc27f5f5aaa35ece7238e3253556507e046a55b0141e788573831ccd4b",
 		"Candidate Identity": "b6395161ee05277b30435a71fdf3b9d8642316b12bf8e4bd8d6340bb0d5dfa4a",
 		"Integration": "69ca30871759c046eb6c2a1d509e2d45aaca49d041d72365f9265dafda02c3ba",
 		"When The Target Moved": "7e9f2649ff0dfbdf9e07086e265afb68bd9e3fea8802d7662afaaa014e2c32ec"

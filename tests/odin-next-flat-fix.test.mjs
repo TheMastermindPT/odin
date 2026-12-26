@@ -355,7 +355,8 @@ describe("a flat brief after a merge of the target", () => {
 		() => {
 			const w = mergedWorld();
 			const { lines, stop } = walk(w.dir);
-			expect(lines).toHaveLength(3);
+			// The preflight, then one call for both tests of the file.
+			expect(lines).toHaveLength(2);
 			for (const line of lines) expect(line).toContain(w.H);
 			expect(stop.data.state).toBe("flat-decision");
 		},

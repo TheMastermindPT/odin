@@ -22,7 +22,8 @@ export const accept = (cwd, ...args) => {
 export const recordsIn = (dir) =>
 	readdirSync(join(dir, EVIDENCE)).filter((n) => n.startsWith("accepted-"));
 
-/** What the refusal names: one `<what>` and its `<run>` per missing proof. */
+/** What the refusal names: per missing proof its `what`, with its `run`, or `settled_by`,
+    the place of the one whose `run` makes it too. */
 export const owedOf = ({ envelope }) => envelope.data.owed;
 
 /** The base every fixture line is judged on: main. */

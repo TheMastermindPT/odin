@@ -138,6 +138,7 @@ const repo = () => {
 type Env = {
 	readonly data: { readonly rendered: string } & Record<string, unknown>;
 	readonly diagnostics: readonly string[];
+	readonly next: string;
 };
 
 describe("odin packet --mode scout", () => {
@@ -302,6 +303,48 @@ describe("odin packet --mode scout", () => {
 			expect(env.data.rendered).not.toMatch(hides);
 			const said = env.diagnostics.filter((d) => d.startsWith("slice s1:"));
 			expect(said).toEqual(says.map((re) => expect.stringMatching(re)));
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"names the model the project's config gives the scout, in data and in next, never in the packet",
+		() => {
+			const r = repo();
+			const scout = (config?: object) => {
+				if (config !== undefined) {
+					mkdirSync(join(r.dir, ".odin"), { recursive: true });
+					writeFileSync(
+						join(r.dir, ".odin", "config.json"),
+						JSON.stringify({ version: 1, ...config }),
+					);
+				}
+				const args = ["packet", "--mode", "scout", "--slice-file", SLICE];
+				return runOdin([...args, "--out", "p.md"], r.dir);
+			};
+			const plain = scout().json() as unknown as Env;
+			expect(plain.data.model).toBeNull();
+			expect(plain.next).toMatch(
+				/^none \(hand .*p\.md to the mechanism scout\)$/,
+			);
+
+			const named = scout({ models: { mechanism_scout: "fable" } });
+			expect(named.status).toBe(0);
+			const env = named.json() as unknown as Env;
+			expect(env.data.model).toBe("fable");
+			expect(env.next).toMatch(
+				/^none \(hand .*p\.md to the mechanism scout, started with the Agent tool's model: "fable"\)$/,
+			);
+			expect(env.data.rendered).toBe(plain.data.rendered);
+			expect(
+				validate(env, runOdin(["packet", "--schema"], tmpdir()).json()),
+			).toEqual([]);
+
+			const bad = scout({ models: { mechanism_scout: "huge" } });
+			expect(bad.status).toBe(2);
+			expect(bad.json().summary).toContain(
+				"models.mechanism_scout must be one of sonnet, opus, haiku, fable",
+			);
 		},
 		TEST_TIMEOUT,
 	);
