@@ -280,7 +280,9 @@ describe("real pytest: the new tests run against the base's support code (#17)",
 				);
 			expect
 				.soft(lastLine(run.lines))
-				.toBe("result: broken: exit 4 (pytest: usage error)");
+				.toBe(
+					"result: broken: exit 4 (pytest: a file did not load): tests/pkg/test_impl.py: ModuleNotFoundError on module tests.pkg.impl; un-overlaid test-support file tests/pkg/impl.py: re-run with --support tests/pkg/impl.py",
+				);
 
 			// Without --support, `odin reprove-red` refuses to treat an un-overlaid
 			// support module as acceptable (#11), reporting broken and the not-overlaid

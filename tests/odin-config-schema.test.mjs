@@ -100,6 +100,15 @@ const PARITY = [
 		v1({ mutation: { command: "tool {files}" } }),
 		false,
 	],
+	["a model for the scout", v1({ models: { mechanism_scout: "fable" } }), true],
+	["models null", v1({ models: null }), true],
+	["models not an object", v1({ models: "opus" }), false],
+	["models unknown key", v1({ models: { reviewer: "opus" } }), false],
+	[
+		"an unknown model for the scout",
+		v1({ models: { mechanism_scout: "huge" } }),
+		false,
+	],
 	["maturity prototype", v1({ maturity: "prototype" }), true],
 	["maturity standard", v1({ maturity: "standard" }), true],
 	["an unknown maturity", v1({ maturity: "prod" }), false],
@@ -470,6 +479,7 @@ const KEY_LISTS = [
 	["FACTS_KEYS", "facts", () => parser.FACTS_KEYS],
 	["SUITE_KEYS", "suite", () => parser.SUITE_KEYS],
 	["MUTATION_KEYS", "mutation", () => parser.MUTATION_KEYS],
+	["MODELS_KEYS", "models", () => parser.MODELS_KEYS],
 	["RUN_KEYS", "run", () => parser.RUN_KEYS],
 	["NIGHT_KEYS", "night", () => parser.NIGHT_KEYS],
 	["WEEKLY_KEYS", "run.weekly_limit", () => parser.WEEKLY_KEYS],
@@ -513,6 +523,7 @@ describe("the schema is built from the parser's vocabularies", () => {
 		["review.cross.effort", () => parser.CROSS_EFFORTS],
 		["reprove.shadow", () => parser.REPROVE_SHADOWS],
 		["guidance.mode", () => parser.GUIDANCE_MODES],
+		["models.mechanism_scout", () => parser.AGENT_MODELS],
 		["ratchets[].direction", () => parser.RATCHET_DIRECTIONS],
 	])("%s is the parser's own enum", (path, values) => {
 		expect(values().length).toBeGreaterThan(0);
@@ -559,7 +570,7 @@ describe("odin config schema", () => {
 		expect(exitCode).toBe(2);
 		expect(env.summary).toMatch(summary);
 		expect(env.diagnostics).toContain(
-			"usage: odin config schema [--out <path>]",
+			"usage: odin config schema [--out <path>] | odin config model <role>",
 		);
 	});
 

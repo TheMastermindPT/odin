@@ -13,12 +13,17 @@ All notable changes to Odin are documented in this file.
 - **What was chosen without you is in the question where you say yes:** `odin night took` records each choice, with what else there was, why, and what undoing it costs. `odin next`, `odin accept` and every accept or approval question of `odin run` tell it with the commits that rest on it, and `odin night choices` lists all. Each product choice has a question of its own first, "Keep it" or "Turn it round"; `odin accept`, `odin approve record` and the pull request wait until you answered. One that you turn round goes to a session, and then you are asked whether what changed is right: no commit settles it. Commits of the night that no slice and no recorded choice explains are named too.
 - **What will move tonight:** `odin night on` prints a line for each worktree with a feature: it goes on, with how much there is and the command that starts it, or it does not, and why. A question that is denied in an ordinary window names that command too.
 - **`odin night on --cross`:** lets the sessions of `odin run` send to the second model for that night. Without it they go on and say that this review was left out.
+- **`models.mechanism_scout` in `.odin/config.json`:** the model the mechanism scout is started with in this project (`sonnet`, `opus`, `haiku` or `fable`). `odin packet --mode scout` names it in `data.model` and in `next`, `odin config model mechanism_scout` prints it for a scout whose packet is written by hand, and the guides say to pass it to the Agent tool. The saved file of a run now has a `model:` line that says which model was asked for. Without the key the scout runs on its own model, `opus`, as before.
 
 ### Changed
 
 - **An approval or acceptance at night needs your own yes:** in a session of `odin run`, `odin approve record` and `odin accept` take while the night is on only a yes that `odin run --answer-to` kept for that very file, and for an acceptance that commit. The label of another answer, or a call from another folder, counts for nothing. Such a session cannot turn the night on or off.
 - **The introduction of the night** is shown once more, since the night does more than before.
 - **`odin run` takes up to 500 steps at night** when `--max-steps` is not given, 10 by day as before.
+
+### Fixed
+
+- **A broken pytest run says what stopped it:** `odin reprove-red` and the proof record now say more than the exit code, and no longer call every exit code 4 a "usage error". When a named test is not in the copy that ran, the message says why, or what to check when that is not certain: the test is in a class and was named without it, the name is misspelt, the test comes from a helper that needs `--support`, the file was renamed or its path starts in another folder, the case id does not exist, `--commit` is from before the test, or `--base` is not the commit the slice started from. A file that does not load is named with the kind of its error, and an option pytest does not know by its name. No line of pytest's log is copied, since it could hold a secret: the message says to read the log that the command names. Every such run is still broken: nothing new counts as red or as passed.
 
 ## [0.4.1] - 2026-12-25
 

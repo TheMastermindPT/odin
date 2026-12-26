@@ -122,7 +122,13 @@ const silentHalf = (side: Side): Half | null => {
 				: RUN_AGAIN,
 		);
 	if (side.outcome !== "broken" || side.loadErrors.length > 0) return null;
-	return untold(`the run on the commit is broken (${side.broken})`, RUN_AGAIN);
+	return untold(
+		`the run on the commit is broken (${side.broken})`,
+		// pytest-stop.mjs says there what is wrong with the name: no second run mends it.
+		side.broken?.includes("(pytest: no such test ")
+			? "give the call what that says, then prove it again"
+			: RUN_AGAIN,
+	);
 };
 
 const noReport = ({ unread, log }: GreenRun): Half =>

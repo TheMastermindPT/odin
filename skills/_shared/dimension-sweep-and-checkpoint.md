@@ -139,7 +139,9 @@ contract exists already; the order below still holds for the part that changes.
    which trigger fired; and a `do not read:` list of the files the candidate or the
    draft changed. The packet never names the chosen mechanism or quotes Decisions, so
    `odin:mechanism-scout` never sees the chosen mechanism. For a feature slice, build this packet mechanically with `odin packet --mode scout --slice-file <slice file> [--base <rev>] [--trigger "<reason>"] [--seam-fit "<line>"] [--do-not-read <path>]... [--for-cross] --out <path>`; it shows `Outcomes` in place of the Test Contract, warns when it has only a contract to show, drops `Architecture`, `Decisions`, `Approach`, `Chosen mechanism`, `Developer Context`, `TDD Evidence`, and `Already rejected` at every heading level, emits repo-relative paths only, and with `--for-cross` runs the pre-send secret, personal-path, and `ODIN_PRIVATE_TERMS` gate before writing anything (exit `2`, `{ file, line, rule_id }` only on any hit).
-3. **Dispatch one `odin:mechanism-scout`** with that packet. It returns `OPTION` rows
+3. **Dispatch one `odin:mechanism-scout`** with that packet. When `data.model` names a
+   model (`next` says it too), pass it as the Agent tool's `model`; when it is `null`,
+   pass none, and the agent's own model counts. It returns `OPTION` rows
    and `options: <k>`, with `fewer than two real options: <why>` when that is the honest
    answer, and `anchored: <what it saw>` when the packet or the code showed it the
    chosen mechanism anyway.
@@ -188,8 +190,10 @@ contract exists already; the order below still holds for the part that changes.
    never overwrites an earlier one. Once the developer picks a mechanism, append two lines to that file. First `chosen: OPTION <n>` when the mechanism picked is one of the rows, the author's own included, or `chosen: author` when it is none of them. Then write what the run changed, as `outcome: kept`, `outcome: improved: <what the scout brought>`, `outcome: switched` (the author's mechanism was dropped) or `outcome: first choice` (`author before: none`). An option that is the author's own mechanism is `kept` or `improved`, never `switched`, and still gets `chosen: OPTION <n>`: with `chosen: author` every row reads as rejected, the mechanism in use too. `odin packet` surfaces the unchosen rows as already-rejected memory for future slices touching their `fails at:` paths.
 
    **The exact file layout.** The `author before:` line and a blank line come first. The
-   scout's reply goes in unchanged, its rows and the lines after them, then a blank line,
-   the `chosen:` line and the `outcome:` line. No heading, no other
+   scout's reply goes in unchanged, its rows and the lines after them, then a blank line
+   and `model: <model>`: the one you passed to the Agent tool, or the agent's own
+   (`model:` in `agents/mechanism-scout.md`) when you passed none. The `chosen:` line and
+   the `outcome:` line come last. No heading, no other
    prose and no reason after the choice: a reason belongs in the decision's
    `D<n>.R<n>`. `odin packet` still reads the rows that parse, names anything else in a
    diagnostic, and flags any other layout as malformed in `Already rejected`. Each
@@ -203,6 +207,7 @@ contract exists already; the order below still holds for the part that changes.
    OPTION 2 | compare-and-set on a version field | fails when: an old client sends no version -> every add is refused | fails at: src/api.ts:18 | switch cost: a schema change | grounding: optimistic locking
    options: 2
 
+   model: opus
    chosen: OPTION 2
    outcome: switched
    ```
