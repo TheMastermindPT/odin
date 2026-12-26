@@ -82,8 +82,8 @@ const isLate = (ask: NightAsk, choice: Choice): boolean => {
 	return slice !== undefined && acceptedAt(ask.home, slice) > 0;
 };
 
-/** The choices of the feature that the developer has not answered: those the question is
-    about (`own`), and those of its other slices. */
+/** The choices of the feature that the developer has not answered and the question is about
+    (`own`): one of another slice comes with the question about that one. */
 const choicesFor = (ask: NightAsk) => {
 	const { choices, problems } = readChoices(ask.commonDir);
 	const { feature } = ask;
@@ -95,32 +95,23 @@ const choicesFor = (ask: NightAsk) => {
 	const sorted = left.toSorted((a, b) => rank(a) - rank(b) || a.n - b.n);
 	return {
 		own: sorted.filter(isOwn),
-		others: sorted.filter((one) => !isOwn(one)),
 		all: choices.filter((one) => one.feature === feature.slug),
 		problems,
 	};
 };
 
-const SHOWN = 5;
-
-/** The commits made since the choice was taken, up to the one that is asked about. */
+/** How many commits were made since the choice was taken, up to the one that is asked about. */
 const restingOn = ({ root, tip }: NightAsk, { commit }: Choice): string => {
 	const unknown = "which commits rest on it cannot be told";
 	if (commit === null || tip === null) return unknown;
 	const base = readGit(root, ["merge-base", commit, tip]);
 	if (!base.ok) return unknown;
 	const range = `${base.stdout.trim()}..${tip}`;
-	const run = readGit(root, [
-		"rev-list",
-		"--reverse",
-		"--abbrev-commit",
-		range,
-	]);
+	const run = readGit(root, ["rev-list", "--count", range]);
 	if (!run.ok) return unknown;
-	const all = run.stdout.split("\n").filter((line) => line !== "");
-	if (all.length === 0) return "no commit rests on it";
-	const more = all.length > SHOWN ? ` and ${all.length - SHOWN} more` : "";
-	return `on it rest ${all.slice(0, SHOWN).join(", ")}${more}`;
+	const count = Number(run.stdout.trim());
+	if (count === 0) return "no commit rests on it";
+	return count === 1 ? "one commit rests on it" : `${count} commits rest on it`;
 };
 
 const LEAD = {
@@ -147,7 +138,7 @@ const trialText = (ask: NightAsk, slice: SliceView): string => {
 	const lead = `${id} is a trial of the night: you have not approved its contract, and`;
 	if (!run.ok)
 		return `${lead} the branch ${branch} it was built on is gone, so a yes to the contract builds it anew.`;
-	const at = `${lead} the work on it stands on the branch ${branch} at ${run.stdout.trim()}`;
+	const at = `${lead} the work on it stands on the branch ${branch}`;
 	const last = slices[slices.findIndex((slice) => slice.id === id) - 1];
 	const home = baseOf(feature, slice);
 	const before = last?.id ?? "start of the feature";
@@ -221,18 +212,6 @@ const aboveText = (stack: readonly SliceView[]): string => {
 const sentence = (what: string): string =>
 	/[?!]$/.test(what) ? what : `${what}.`;
 
-/** One text for the choices of other slices: each comes in full with its own slice. */
-const othersText = (others: readonly Choice[]): readonly string[] => {
-	if (others.length === 0) return [];
-	const each = others.map(
-		({ n, slice, kind, what, took }) =>
-			`#${n} (${slice}, ${kind}): ${sentence(what)} Taken: ${took}.`,
-	);
-	return [
-		`Taken in the night for other slices, and not answered yet: ${each.join(" ")}`,
-	];
-};
-
 /** What the list of choices cannot tell: only a session itself records what it chose. */
 const workText = (ask: NightAsk, all: readonly Choice[]): readonly string[] => {
 	const { home, feature, slices, tip } = ask;
@@ -255,15 +234,17 @@ const workText = (ask: NightAsk, all: readonly Choice[]): readonly string[] => {
 
 /** What the question of the morning begins with: what the one slice it is about does and how
     to try it, and that a later trial is in the app they would open, while `branch` is
-    checked out. Null when it is about several slices. */
+    checked out. About several slices, what each of them does. Null when it is about none. */
 export const nightLead = (ask: NightAsk, branch: string): string | null => {
 	const { root, home, feature } = ask;
 	const [slice, ...more] = ask.slices;
-	if (slice === undefined || more.length > 0) return null;
-	const says = sliceSays(
-		slice.id,
-		readFileSync(join(home, slice.file), "utf-8"),
-	);
+	if (slice === undefined) return null;
+	const says = ask.slices
+		.map(({ id, file }) =>
+			sliceSays(id, readFileSync(join(home, file), "utf-8")),
+		)
+		.join(" ");
+	if (more.length > 0) return says;
 	const { slices } = feature;
 	const top = slices.findIndex((one) => one.build_branch === branch);
 	const later = slices.slice(slices.indexOf(slice) + 1, top + 1);
@@ -274,14 +255,13 @@ export const nightLead = (ask: NightAsk, branch: string): string | null => {
 };
 
 /** What the question must tell of the night: what is a trial, then one text for each
-    choice that it is about, those of other slices, and what no list tells. */
+    choice that it is about, and what no list tells. */
 export const nightNotes = (ask: NightAsk): string[] => {
-	const { own, others, all, problems } = choicesFor(ask);
+	const { own, all, problems } = choicesFor(ask);
 	return [
 		...ask.slices.filter(isTrial).map((slice) => trialText(ask, slice)),
 		...ask.slices.flatMap((slice) => leftText(ask, slice)),
 		...own.map((choice) => textOf(ask, choice)),
-		...othersText(others),
 		...workText(ask, all),
 		...problems.map(
 			(why) =>
@@ -329,6 +309,8 @@ export const changedSince = (cwd: string, choice: Choice): string => {
 	const said = [...contract, ...commitsAfter(ask, ruling.commit)];
 	return said.length === 0 ? "nothing" : said.join("; ");
 };
+
+const SHOWN = 5;
 
 /** The commits after `from` up to the one asked about: `abc1234 subject (files)`. */
 const commitsAfter = (

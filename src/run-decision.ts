@@ -79,6 +79,7 @@ import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
 import { RunLog } from "./run-log.ts";
+import { morningQuestion } from "./run-morning.ts";
 import { reviewContract } from "./run-night.ts";
 import { dropIdPanels, isOwnPanel } from "./run-panels.ts";
 import { gitDirOf } from "./run-place.ts";
@@ -315,14 +316,18 @@ export const isCarriedOut = (state: string): boolean =>
     answered there (Idle `elsewhere`), and a worktree with no work in progress. */
 const NOT_OURS = new Set([QUESTION_OPEN, "start"]);
 
+/** Whether the question of `plan` is whether its result is accepted. */
+const isResultAsked = ({ state }: Plan, choices: readonly Choice[]): boolean =>
+	Object.hasOwn(CHOICES, state) && choices.includes(ACCEPT);
+
 const questionOf = (
-	{ label, state }: Plan,
+	plan: Plan,
 	decision: string,
 	choices: readonly Choice[],
 ): string =>
-	Object.hasOwn(CHOICES, state) && choices.includes(ACCEPT)
-		? `${label}: do you accept the result? (${decision})`
-		: `${label}: ${decision}`;
+	isResultAsked(plan, choices)
+		? `${plan.label}: do you accept the result? (${decision})`
+		: `${plan.label}: ${decision}`;
 
 /** The number at the start of `label` ("2. ..."), or null. */
 const numberOf = (label: string): number | null => {
@@ -392,8 +397,35 @@ const withTold = (
 ): string => {
 	// What follows the question is a sentence of its own.
 	const isOpen = decisionNotes.length > 0 && !/[.?!]$/.test(question);
-	const parts = [lead ?? "", `${question}${isOpen ? "." : ""}`];
-	return [...parts, ...decisionNotes].filter((part) => part !== "").join(" ");
+	const whole = `${question}${isOpen ? "." : ""}`;
+	const told = [whole, ...decisionNotes].join(" ");
+	return lead === null ? told : `${lead}\n${told}`;
+};
+
+/** The question for `plan` itself: after a night the short one (run-morning.ts), which has a
+    list, so that what a yes covers stands on a line of its own. */
+const wordsOf = (
+	plan: Plan,
+	{
+		decision,
+		choices,
+		scope,
+	}: Pick<Decision, "choices"> & {
+		readonly decision: string;
+		readonly scope: Scope;
+	},
+): string => {
+	const { label, state, lead } = plan;
+	const { contracts } = scope;
+	const isResult = isResultAsked(plan, choices);
+	const morning =
+		lead === null
+			? null
+			: morningQuestion({ label, state, decision, isResult, contracts });
+	const covers = coversText(scope);
+	if (morning === null)
+		return `${questionOf(plan, decision, choices)}${covers}`;
+	return covers === "" ? morning : `${morning}\n${covers.replace(/^\. /, "")}`;
 };
 
 /** What the developer is told of commits beside the change that they asked for in the slice
@@ -418,7 +450,7 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	// Also where a yes proves nothing, as before the pull request: no question comes later.
 	const beside = asks === "accept" ? besideIn(root, own.file) : [];
 	const notes = [...plan.decisionNotes, ...beside];
-	const question = `${questionOf(plan, decision, choices)}${coversText(scope)}`;
+	const question = wordsOf(plan, { decision, choices, scope });
 	const text = withTold(question, { lead: plan.lead, decisionNotes: notes });
 	return {
 		label,

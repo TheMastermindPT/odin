@@ -687,8 +687,8 @@ ends by itself at `--until`, else at the
 next 08:00, never more than 12 hours after its start. `odin night` says whether it is on,
 `odin night off` ends it, and `odin status` shows a `night:` line while it is on or planned
 or its list is not empty. In a submodule both also name the night of the repository around
-it, which keeps the list. `odin night --help` says what the night does and does not do;
-the first `odin night on` of a person says it too: tell the developer, in their language.
+it, which keeps the list. `odin night --help` says what the night does and does not do:
+tell it to a developer who turns the night on for the first time, in their language.
 
 Claude Code's own permission prompts still wait for the developer. A window in a folder
 outside the repository, or in the folder of a bare repository, still asks.
@@ -714,7 +714,8 @@ outside the repository, or in the folder of a bare repository, still asks.
 
 **`odin run` goes on at night.** An ordinary window stops at its first question. `odin night on`
 prints a line for each worktree with a feature: goes on (how much there is), or does not and
-why, and the exact command that starts it (`--get data.outlook`). Tell the developer those
+why, then the exact commands to start, as many as may run at once (`--get data.outlook`; a
+command of two lines first goes to the folder it must be given from). Tell the developer those
 lines, and settle with them what does not go on while they are still there. Start each run
 before the developer goes, or leave it running.
 Each session it starts is told the rules of the night, which stand in place of every line
@@ -739,7 +740,7 @@ of a skill that says to ask the developer:
 
 Every such choice is recorded with `odin night took --slice <id> --kind <product|finding|procedure>
 --what <text> --took <text> --instead <text>... --why <text> --undo <text>`. It is told in
-`decision_notes` and in the question where the developer says yes, with the commits that
+`decision_notes` and in the question about its slice, with how many commits
 rest on it; `odin night choices` lists them all.
 
 A question that such a session asks all the same gets those rules from `odin run`, not an

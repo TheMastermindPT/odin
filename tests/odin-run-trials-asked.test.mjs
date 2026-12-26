@@ -55,8 +55,8 @@ const approveThird = (w) =>
 /** What `odin run` asks next, after it settled the trials. */
 const settled = (w) => {
 	settleTrial(w.dir);
-	const { state, label, decisionNotes } = planAt(w.dir, []);
-	return { state, label, notes: decisionNotes.join(" ") };
+	const { state, label, lead, decisionNotes } = planAt(w.dir, []);
+	return { state, label, lead, notes: decisionNotes.join(" ") };
 };
 
 it(
@@ -82,6 +82,8 @@ it(
 		expect(settled(w)).toMatchObject({
 			state: "accept-owed",
 			label: "alpha s3",
+			// Also the last one, with no trial left, says what it does.
+			lead: expect.stringMatching(/^s3 does this: /),
 		});
 		expect(tip(w, "feat/s1")).toBe(w.T);
 		expect(accept(w, S3, w.T).data.decision).toBe("recorded");
@@ -99,8 +101,10 @@ describe("the question", () => {
 			const w = morning();
 			const question = questionOf(run(w));
 			expect(question).toMatch(
-				/^s1 does this: .* s1: do you accept the result\?/,
+				/^s1 does this: .*\nalpha s1: do you accept the result\? Its proofs are complete, and its reviews found no problem\./,
 			);
+			for (const noise of ["odin accept", "reviewer", w.Y.slice(0, 7)])
+				expect(question).not.toContain(noise);
 			expect(question).toContain("holds the night's work on s2 and s3 too");
 			expect(question).toContain("git switch feat/s1 shows s1 alone");
 		},
@@ -108,11 +112,19 @@ describe("the question", () => {
 	);
 
 	it(
-		"about a contract has whole sentences, and says once that it is a trial",
+		"about a contract lists what it promises, and says once that it is a trial",
 		() => {
 			const w = morning();
 			accept(w, S1, w.Y);
-			const question = questionOf(run(w));
+			const stop = run(w);
+			const question = questionOf(stop);
+			expect(question).toContain(
+				"\nalpha: do you approve this contract?\nIt promises:\n- It works.\n- It works.\nA yes covers",
+			);
+			expect(question).not.toContain("odin approve");
+			expect(question).not.toContain(w.Z.slice(0, 7));
+			// In the terminal each of them has a line too.
+			expect(stop.text).toContain("\n   - It works.\n");
 			expect(question).toContain(`A yes covers ${S2}. s2 is a trial`);
 			expect(question.split("is a trial of the night")).toHaveLength(2);
 			expect(question).not.toContain("Procedure #");

@@ -68,7 +68,7 @@ const proven = () => {
 
 describe("a choice that the night took", () => {
 	it(
-		"stands in the accept question, product choices first, with the commits that rest on it",
+		"stands in the accept question, product choices first, with how many commits rest on it",
 		() => {
 			const { dir, X } = world(temp(), { build: false });
 			nightOn(dir);
@@ -80,7 +80,7 @@ describe("a choice that the night took", () => {
 			nightOff(dir);
 			const [product, finding, procedure] = notesOf(dir);
 			expect(product).toBe(
-				`Product choice #2 taken in the night without you: Do old files stay readable? Taken: sum every item. Instead of: leave it. Why: the reviewer showed the wrong total. To undo it: one line; on it rest ${short(Y)}.`,
+				`Product choice #2 taken in the night without you: Do old files stay readable? Taken: sum every item. Instead of: leave it. Why: the reviewer showed the wrong total. To undo it: one line; one commit rests on it.`,
 			);
 			expect(finding).toMatch(
 				/^Finding #3 taken in the night without you: The sum drops the last item\. Taken: .*no commit rests on it\.$/,
@@ -93,14 +93,12 @@ describe("a choice that the night took", () => {
 	);
 
 	it(
-		"is told no more once the slice was accepted after it; one of another slice is told shortly",
+		"is told no more once the slice was accepted after it; one of another slice waits for the question about that one",
 		() => {
 			const w = proven();
 			took(w.dir);
 			put(w.dir, S2, sliceText({ contracts: ["s2-v1"], status: "in-review" }));
-			expect(notesOf(w.dir)).toEqual([
-				"Taken in the night for other slices, and not answered yet: #1 (s1, finding): The sum drops the last item. Taken: sum every item.",
-			]);
+			expect(notesOf(w.dir)).toEqual([]);
 			recordAcceptance(w.s1, w.Y, w.dir);
 			took(w.dir, { slice: "s2", what: "How a row is named" });
 			expect(notesOf(w.dir)).toEqual([
