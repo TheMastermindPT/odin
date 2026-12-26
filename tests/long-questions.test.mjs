@@ -86,7 +86,7 @@ describe("the question about many missing proofs", () => {
 				`part-${n % 4}/orders-and-payments.test.ts (${count / 4}: B${n}, `,
 			);
 		expect(text).toMatch(
-			/This is shortened: .* \/r\/\.git\/odin\/unproven\/[0-9a-f]{12}\.md/,
+			/This is shortened: all of it is in \/r\/\.git\/odin\/unproven\/[0-9a-f]{8}-[0-9a-f]{12}\.md\./,
 		);
 		expect(text).toMatch(/\?$/);
 	});
@@ -194,7 +194,7 @@ describe("odin accept --unproven with 12 missing proofs", () => {
 	const waive = ({ dir, Y }, why = WHY) =>
 		accept(dir, S1, "--commit", Y, "--unproven", why);
 	const listIn = (dir, text) => {
-		const [name] = /[0-9a-f]{12}\.md/.exec(text) ?? [];
+		const [name] = /[0-9a-f]{8}-[0-9a-f]{12}\.md/.exec(text) ?? [];
 		return join(commonDirOf(dir), "odin", "unproven", name ?? "none");
 	};
 	const provenAt = (w, n) =>
@@ -325,9 +325,12 @@ describe("the questions of odin run", () => {
 			const w = noted(40);
 			const { question, id } = askedIn(w.dir);
 			expect(question.length).toBeLessThanOrEqual(LIMIT);
-			const shown = w.notes.filter((note) => question.includes(note)).length;
-			expect(shown).toBeGreaterThan(3);
-			expect(question).toContain(`${40 - shown} more are not shown here`);
+			// They say the same of 40 files: once in full, and then as many names as fit.
+			expect(question).toContain(NOTE);
+			const names = w.notes.map((note) => note.slice(0, -NOTE.length - 1));
+			const shown = names.filter((name) => question.includes(name)).length;
+			expect(shown).toBeGreaterThan(10);
+			expect(question).toContain(` and ${40 - shown} more. The notes are`);
 			expect(question).toContain("odin next --get data.decision_notes");
 			// A note that is not shown still makes another question.
 			redAt(w.dir, w.Y, "B1", { support_notes: w.notes.slice(0, 39) });

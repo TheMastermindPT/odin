@@ -9,32 +9,65 @@
 // that puts the question in a longer language.
 //
 // What is cut is always said: a text that is cut ends in `...`, and a list says how many
-// more there are. Where the rest is, the caller says.
+// more there are. Where the rest is, the caller says. A part that may have to be shorter is
+// given as its forms, the best one first and the shortest last (`Form`); who gets the room
+// is the caller's order.
 //
-// Importable: QUESTION_MAX, oneLine, cutEnd, cutStart, listed.
+// Importable: QUESTION_MAX, inOrder, oneLine, cutEnd, cutStart, listed, partial, Form.
 
 export const QUESTION_MAX = 1600;
 
 const CUT = "...";
 
+/** `text` without the characters that turn the order in which it is read. */
+export const inOrder = (text: string): string =>
+	text.replace(/[\u202a-\u202e\u2066-\u2069]/g, "");
+
 export const oneLine = (text: string): string =>
-	text.replace(/\s+/g, " ").trim();
+	inOrder(text).replace(/\s+/g, " ").trim();
+
+/** `text` without the start of a name in backticks that it does not end; when that is most
+    of it, without the backtick only. */
+const outOfSpan = (text: string): string => {
+	if (text.split("`").length % 2 === 1) return text;
+	const at = text.lastIndexOf("`");
+	const before = text.slice(0, at);
+	return before.length > text.length / 2
+		? before
+		: `${before}${text.slice(at + 1)}`;
+};
 
 /** `text` in at most `max` characters: its start, and `...` when it goes on. */
 export const cutEnd = (text: string, max: number): string =>
 	text.length <= max
 		? text
-		: `${text
-				.slice(0, max - CUT.length)
-				// Never half of a character that takes two places.
-				.replace(/[\uD800-\uDBFF]$/, "")
-				.trimEnd()}${CUT}`;
+		: `${outOfSpan(
+				text
+					.slice(0, max - CUT.length)
+					// Never half of a character that takes two places.
+					.replace(/[\uD800-\uDBFF]$/, ""),
+			).trimEnd()}${CUT}`;
 
 /** The same, but its end: of a path that is the part that tells which file it is. */
 export const cutStart = (text: string, max: number): string =>
 	text.length <= max
 		? text
 		: `${CUT}${text.slice(CUT.length - max).replace(/^[\uDC00-\uDFFF]/, "")}`;
+
+/** One way to say a part of a question, and whether it says less than the whole. */
+export type Form = { readonly text: string; readonly isCut: boolean };
+
+/** `items` with fewer and fewer of them shown: first all but one, at last only one. */
+export const partial = (
+	items: readonly string[],
+	more: (left: number) => string,
+	by = "; ",
+): readonly Form[] =>
+	items.slice(1).map((_, i) => {
+		const left = i + 1;
+		const shown = items.slice(0, items.length - left);
+		return { text: [...shown, more(left)].join(by), isCut: true };
+	});
 
 type Listing = {
 	readonly max: number;
@@ -44,24 +77,11 @@ type Listing = {
 };
 
 /** As many of `items`, in their order, as fit in `max` characters, and how many are left
-    out. When not even the first one fits whole, its start is there if that says something. */
+    out; only that number when none fits. */
 export const listed = (
 	items: readonly string[],
 	{ max, more, by = "; " }: Listing,
-): string => {
-	const withRest = (shown: readonly string[], count: number): string =>
-		[...shown, ...(count > 0 ? [more(count)] : [])].join(by);
-	for (let n = items.length; n > 0; n -= 1) {
-		const text = withRest(items.slice(0, n), items.length - n);
-		if (text.length <= max) return text;
-	}
-	const [first] = items;
-	if (first === undefined) return "";
-	const room = max - withRest([""], items.length - 1).length;
-	if (room >= LEAST) return withRest([cutEnd(first, room)], items.length - 1);
-	const rest = more(items.length);
-	return rest.length <= max ? rest : "";
-};
-
-/** Fewer characters than this of an item say nothing. */
-const LEAST = 40;
+): string =>
+	[{ text: items.join(by) }, ...partial(items, more, by)].find(
+		({ text }) => text.length <= max,
+	)?.text ?? more(items.length);

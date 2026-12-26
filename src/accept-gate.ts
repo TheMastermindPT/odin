@@ -17,12 +17,12 @@
 // decides, whatever it is about, and only one given since the contract was approved. A yes
 // does not outlive a newer answer that `odin run --answer-to` moved to another worktree.
 //
-// The words of the question, and the list it names when it is long, are waiver-text.ts's.
+// The words of the question are waiver-text.ts's, the list it names when it is long
+// waiver-list.ts's.
 //
-// Importable: missingAt, waiverQuestion, keepList, waivedBy.
+// Importable: missingAt, waiverQuestion, waivedBy.
 
 import { createHash } from "node:crypto";
-import { mkdirSync } from "node:fs";
 import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import type { LastAnswer } from "../skills/_shared/approval.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
@@ -41,7 +41,6 @@ import {
 	short,
 	unsure,
 } from "./next-state.ts";
-import { replaceFile } from "./odin-dir.ts";
 import type { Rev } from "./packet-types.ts";
 import { workUnder } from "./record-commits.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -89,6 +88,13 @@ const sliceAt = (r: NextReads, { file }: Asked) => {
 	);
 };
 
+/** The note on what the slice `id` was accepted without before. */
+const keptNotes = (
+	id: string | undefined,
+	kept: Unproven | undefined,
+): readonly string[] =>
+	kept === undefined ? [] : [`${id} was ${keptText(kept)}.`];
+
 /** Every proof the slice at `place` still owes before it is accepted there, those it was
     accepted without before, and what to tell beside it (`decisionNotes` for the developer
     who accepts); throws an Unsure when that cannot be told. */
@@ -110,10 +116,7 @@ export const missingAt = (
 		.flatMap((built) => missingOf(r.sliceLook, built, isAgain));
 	const suite = missingSuite(gate, place.commit);
 	const kept = gate.keptGap(index, place.commit);
-	const told =
-		kept === undefined
-			? []
-			: [`${feature.slices[index]?.id} was ${keptText(kept)}.`];
+	const told = keptNotes(feature.slices[index]?.id, kept);
 	return {
 		owed: [...owed, ...suite],
 		kept,
@@ -144,18 +147,6 @@ const missingSuite = (gate: SliceGate, commit: Rev): Missing[] => {
 
 const WITHOUT = "Accept without proof";
 
-/** Keeps the list of `missing` where the question about it says it is, when it names one. */
-export const keepList = (
-	place: WaiverPlace,
-	missing: readonly Missing[],
-	why: string,
-): void => {
-	const { list } = waiverTexts(place, missing, why);
-	if (list === null) return;
-	mkdirSync(place.lists, { recursive: true });
-	replaceFile(list.path, list.text);
-};
-
 /** The question the developer answers to accept without `missing`, as AskUserQuestion
     takes it. */
 export const waiverQuestion = (
@@ -179,6 +170,10 @@ const usableIn = (found: HumanAnswer): readonly LastAnswer[] => {
 	if (found.kind === "problem") throw new Error(found.problem);
 	return found.kind === "usable" ? [found.last] : [];
 };
+
+/** Whether an answer, of which only the questions asked here are left, says yes to them. */
+const isYes = ({ questions }: Pick<LastAnswer, "questions">): boolean =>
+	questions.length > 0 && questions.every(({ answer }) => answer === WITHOUT);
 
 const sha256 = (text: string): string =>
 	createHash("sha256").update(text).digest("hex");
@@ -213,13 +208,8 @@ export const waivedBy = (
 			...one,
 			questions: one.questions.filter((q) => asked.includes(q.question_sha256)),
 		}));
-	const isYes = last.every(
-		({ questions }) =>
-			questions.length > 0 &&
-			questions.every(({ answer }) => answer === WITHOUT),
-	);
 	const [yes] = last;
-	if (yes === undefined || !isYes) return null;
+	if (yes === undefined || !last.every(isYes)) return null;
 	const isOver = movedAnswersAt(file, worktree).some(
 		({ at }) => Date.parse(at) >= newest,
 	);

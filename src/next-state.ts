@@ -623,18 +623,19 @@ export type Missing = {
 	readonly told?: string;
 	/** The behaviours it is of, and its test (`<path>::<title>`) when one is known. */
 	readonly about?: {
+		readonly contract: string;
 		readonly behaviours: readonly string[];
 		readonly test?: string;
 	};
 };
 
-const aboutOf = ({
-	label,
-	call,
-	ran,
-}: OwedProof): NonNullable<Missing["about"]> => {
+const aboutOf = (
+	{ contract }: Built,
+	{ label, call, ran }: OwedProof,
+): NonNullable<Missing["about"]> => {
 	const test = call === null ? ran : call.test;
 	return {
+		contract,
 		behaviours: call?.behaviours ?? [label.replace(/ \(.*$/s, "")],
 		...(test == null ? {} : { test }),
 	};
@@ -749,7 +750,7 @@ const missingProofs = (look: SliceLook, built: Built): Missing[] => {
 		name: `${built.contract} ${o.label} (${o.kind})`,
 		run: runOf(built, o),
 		waivable: waivableOf(o),
-		about: aboutOf(o),
+		about: aboutOf(built, o),
 		...toldOf(o),
 	}));
 };
