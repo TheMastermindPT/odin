@@ -693,7 +693,7 @@ describe("a flat design whose evidence is committed after every step", () => {
 			put(w.dir, "tests/a.test.mjs", TESTS);
 			const H = commit(w.dir, "src/a.mjs", "export const a = 1;\n", "impl");
 			const states = [];
-			for (let i = 0; i < 3; i++) {
+			for (let i = 0; i < 2; i++) {
 				const { envelope } = next(w.dir);
 				states.push(envelope.data.state);
 				expect(envelope.next).toContain(H);
@@ -702,7 +702,7 @@ describe("a flat design whose evidence is committed after every step", () => {
 				put(w.dir, `.odin/evidence/step-${i}.md`, "done\n");
 				commitAll(w.dir, "the evidence");
 			}
-			expect(states).toEqual(["preflight-owed", "red-owed", "red-owed"]);
+			expect(states).toEqual(["preflight-owed", "red-owed"]);
 			expect(stateOf(w.dir)).toBe("flat-decision");
 		},
 		TIMEOUT,

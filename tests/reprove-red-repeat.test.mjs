@@ -360,7 +360,9 @@ describe("--repeat: each named test's runs combine into one bucket", () => {
 				[JS_ID, "failed"],
 				[JS_B2, "flaky"],
 			]);
-			expect(env.summary).toBe(`flaky red: ${JS_B2} red in 1/2 runs`);
+			expect(env.summary).toBe(
+				`flaky red: ${JS_B2} red in 1/2 runs; 1 of 2 tests not proven: ${JS_B2}`,
+			);
 		},
 		TEST_TIMEOUT,
 	);

@@ -8,6 +8,9 @@
 //   2. re-approve  an approved file changed beyond the append-only rule: re-approve or
 //                  revise it, never implement it;
 //   3. approve     a file in review or ready with no approval yet;
+//      Before 2 and 3 comes contract-invalid when `odin approve record` would refuse a
+//      contract of that file, or of a slice that waits beside the intent: a session
+//      repairs it first (a feature's files only);
 //   4. draft       a file still in progress with no approval: finish it first (nothing
 //                  here counts as progress);
 //   5. handoff     a pending handoff written on this branch whose artifact is as it was:
@@ -52,6 +55,7 @@ import {
 export const NEXT_ACTIONS = [
 	"reconcile",
 	"checkout",
+	"contract-invalid",
 	"re-approve",
 	"approve",
 	"draft",
@@ -149,7 +153,10 @@ export const toReconcile = (observed: Observed): Broken[] => [
 
 type Approvable =
 	| FileView
-	| (BriefView & { readonly approval: FileView["approval"] });
+	| (BriefView & {
+			readonly approval: FileView["approval"];
+			readonly contract_faults?: undefined;
+	  });
 
 const approvables = (observed: Observed): Approvable[] => [
 	...(observed.feature?.intent ? [observed.feature.intent] : []),
@@ -179,10 +186,48 @@ export const approvalOwed = (
 	return IN_REVIEW.has(statusText(file)) ? "approve" : "draft";
 };
 
-const approvalStep = (files: readonly Approvable[]): Next | null => {
+/** The files of `feature` that one yes to `file` covers: with the intent, the slices that
+    wait for an approval too (run-asked.ts). A draft is not finished, so it waits for more
+    than a yes. */
+export const coveredWith = (
+	file: string | null,
+	feature: FeatureView | null,
+): readonly SliceView[] =>
+	feature === null || file !== feature.intent?.file
+		? []
+		: feature.slices.filter(
+				(slice) => !["draft", null].includes(approvalOwed(slice)),
+			);
+
+/** The repair before the approval of `file`, when `odin approve record` would refuse a
+    contract that the yes covers. Only a feature's files say so (status-artifacts.ts). */
+const repairStep = (
+	file: Approvable,
+	feature: FeatureView | null,
+): Next | null => {
+	const asked: readonly Approvable[] = [
+		file,
+		...coveredWith(file.file, feature),
+	];
+	const [repair] = asked.flatMap(({ file: at, contract_faults: faults }) =>
+		faults === undefined ? [] : [{ at, faults }],
+	);
+	if (repair === undefined) return null;
+	return step(
+		"contract-invalid",
+		`repair ${repair.at} before anyone approves it: ${repair.faults.join("; ")}`,
+		repair.at,
+	);
+};
+
+const approvalStep = (observed: Observed): Next | null => {
+	const files = approvables(observed);
 	const owing = (what: ReturnType<typeof approvalOwed>) =>
 		files.find((file) => approvalOwed(file) === what);
 	const changed = owing("re-approve");
+	const asked = changed ?? owing("approve");
+	const repair = asked ? repairStep(asked, observed.feature) : null;
+	if (repair) return repair;
 	if (changed)
 		return step(
 			"re-approve",
@@ -286,7 +331,7 @@ export const nextStep = (observed: Observed): Next => {
 			null,
 		);
 	const next =
-		approvalStep(approvables(observed)) ??
+		approvalStep(observed) ??
 		handoffStep(observed.handoff) ??
 		featureStep(observed) ??
 		briefStep(observed.briefs);

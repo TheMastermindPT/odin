@@ -10,10 +10,14 @@
 //
 // A `Test support:` line names test helpers instead of tests (supportFiles).
 //
-// Importable (pure): parseTestContract, contractSections, behaviorText, contractHash, supportFiles,
-// contractProblems, isTestPath.
+// A behavior ID that stands twice, or an item meant as a behavior that BEHAVIOR below does
+// not read, is a problem of the contract too (contract-faults.mjs draws that line).
+//
+// Importable (pure): parseTestContract, contractSections, behaviorText, contractHash,
+// supportFiles, contractProblems, contractDoubts, isFixRound, isTestPath.
 
 import { createHash } from "node:crypto";
+import { contractFaults } from "./contract-faults.mjs";
 import { parseFences } from "./fences.mjs";
 import { isTest } from "./source-vocab.mjs";
 
@@ -87,6 +91,10 @@ export const contractSections = (text) => {
 	});
 };
 
+/** True for the contract id of a deep-review fix round, `fix<N>`: it is agreed with the
+    developer in Developer Context, and no approval of the document is about it. */
+export const isFixRound = (id) => /^fix\d+$/.test(id);
+
 /** The section of `sliceId`; throws unless exactly one. */
 const contractSection = (text, sliceId) => {
 	const found = contractSections(text).filter((s) => s.id === sliceId);
@@ -96,7 +104,7 @@ const contractSection = (text, sliceId) => {
 		throw new Error(
 			`${found.length} \`### Test Contract: ${sliceId}\` sections`,
 		);
-	return found[0].body;
+	return found[0];
 };
 
 const ticked = (text) => [...text.matchAll(/`([^`]+)`/g)].map((m) => m[1]);
@@ -222,6 +230,7 @@ const newBehavior = (id, line) => ({
 const readLine = (parsed, entry) => {
 	const nested = parsed.listing && NESTED.exec(entry.line);
 	if (nested) {
+		parsed.nested.push(entry.no);
 		addTests(parsed.current, nested[1], entry.no);
 		return;
 	}
@@ -249,21 +258,30 @@ const readEntry = (parsed, { line, no }) => {
 	parsed.listing = true;
 };
 
-/** The behaviors and TDD exemptions of one section body. */
-const parseBody = (body) => {
-	const parsed = { behaviors: [], exempt: [], current: null, listing: false };
-	for (const entry of body) readLine(parsed, entry);
-	return { behaviors: parsed.behaviors, exempt: parsed.exempt };
+/** The behaviors and TDD exemptions of one section body, and what in it would pass without
+    a test (contract-faults.mjs). */
+const parseSection = (section) => {
+	const parsed = {
+		behaviors: [],
+		exempt: [],
+		nested: [],
+		current: null,
+		listing: false,
+	};
+	for (const entry of section.body) readLine(parsed, entry);
+	const { behaviors, exempt } = parsed;
+	return { behaviors, exempt, ...contractFaults(section, parsed) };
 };
 
 /** The Test Contract of `sliceId` in brief `text`:
     `{ behaviors: [{ id, line, tests: [{ path, title? }], unchecked: [{ line, text }],
-    pin, refactorPin, redAt: [sha] }], exempt: [line] }`. A test without `title` is a
-    whole file. `pin` is `Expected red: none — pin`, `refactorPin` is `none — refactor
-    pin` (also with `--` or `-`), never both.
+    pin, refactorPin, redAt: [sha] }], exempt: [line], faults, doubts }`, the last two
+    `[{ line, problem, said }]` (contract-faults.mjs). A test without `title` is a whole
+    file. `pin` is `Expected red: none — pin`, `refactorPin` is `none — refactor pin`
+    (also with `--` or `-`), never both.
     Throws on a missing or duplicate section. */
 export const parseTestContract = (text, sliceId) =>
-	parseBody(contractSection(text, sliceId));
+	parseSection(contractSection(text, sliceId));
 
 /** Those of `lines` that promise something: the behavior and TDD-exempt bullets with the
     lines indented under them. */
@@ -281,7 +299,7 @@ const promisedOf = (lines) => {
     beside it, and what is written after a fix round's contract in Developer Context,
     changes nothing. Throws as parseTestContract does. */
 export const contractHash = (text, sliceId) => {
-	const lines = contractSection(text, sliceId).map(({ line }) => line);
+	const lines = contractSection(text, sliceId).body.map(({ line }) => line);
 	return createHash("sha256")
 		.update(promisedOf(lines).join("\n"))
 		.digest("hex");
@@ -295,13 +313,21 @@ const SUPPORT = /^ {2,}- Test support:\s*(.*)$/;
 export const supportFiles = (lines) =>
 	promisedOf(lines).flatMap((line) => ticked(SUPPORT.exec(line)?.[1] ?? ""));
 
-/** What a reader cannot check in one section body: `[{ line, problem }]`. A behavior
-    without a Test line is fine: its tests are found at the candidate by the behavior ID
-    that starts their titles (slice-preflight.mjs). */
-export const contractProblems = (body) =>
-	parseBody(body).behaviors.flatMap((b) =>
+/** What a reader cannot check in one section (contractSections), in line order: `[{ line,
+    problem }]`: a Test clause it cannot read, or a fault (contract-faults.mjs), with its
+    `said`. A behavior without a Test line is fine: its tests are found at
+    the candidate by the behavior ID that starts their titles (slice-preflight.mjs). */
+export const contractProblems = (section) => {
+	const { behaviors, faults } = parseSection(section);
+	const clauses = behaviors.flatMap((b) =>
 		b.unchecked.map((u) => ({
 			line: u.line,
 			problem: `${b.id} unreadable Test clause: ${u.text}`,
 		})),
 	);
+	return [...clauses, ...faults].sort((a, b) => a.line - b.line);
+};
+
+/** What in one section may be meant as a behavior and may be a note, for the author to
+    settle: `[{ line, problem }]`, never a reason to refuse. */
+export const contractDoubts = (section) => parseSection(section).doubts;

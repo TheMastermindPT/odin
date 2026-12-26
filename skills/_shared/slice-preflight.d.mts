@@ -42,12 +42,13 @@ export type PreflightResult = {
 	readonly findings: readonly string[];
 	readonly unchecked: readonly string[];
 	readonly diagnostics: readonly string[];
+	/** The red re-proof calls, the tests of one JS/TS file joined (reprove-groups.mjs). */
 	readonly reprove: readonly string[];
 	/** The refactor pins' `--expect green` re-proof calls (after `odin reprove-red`). */
 	readonly reprovePin: readonly string[];
 	/** The refactor pins' plain green commands at the candidate. */
 	readonly rerunPin: readonly string[];
-	/** The `reprove` and `reprovePin` lines, each with the ids of the behaviors it proves. */
+	/** Both plans with one line per test, each with the ids of the behaviors it proves. */
 	readonly calls: readonly {
 		readonly kind: "red" | "pin";
 		readonly line: string;

@@ -17,7 +17,8 @@ export type Provenance = {
 
 export declare const isProvenance: (value: unknown) => value is Provenance;
 
-export type ApprovalResult =
+/** `warnings`: what the validator says beside its errors, never a reason to refuse. */
+export type ApprovalResult = { readonly warnings: readonly string[] } & (
 	| {
 			readonly decision: "keep";
 			readonly copy: string;
@@ -36,11 +37,13 @@ export type ApprovalResult =
 			readonly reason: string;
 			readonly changes: readonly string[];
 	  }
-	| { readonly decision: "invalid"; readonly errors: readonly string[] };
+	| { readonly decision: "invalid"; readonly errors: readonly string[] }
+);
 
 export declare const checkApproval: (
 	artifact: string,
 	root?: string,
+	slices?: readonly string[],
 ) => ApprovalResult;
 export declare const recordApproval: (
 	artifact: string,

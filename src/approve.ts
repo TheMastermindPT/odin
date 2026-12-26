@@ -2,7 +2,9 @@
 // as an action command (no verdict). `data.decision` is keep (exit 0), ask (exit 1, with
 // the `changes` to show the developer verbatim), invalid (exit 1, with the validation
 // `errors`) or recorded (exit 0, with the approved `copy` and `content_hash`, and the
-// `provenance` the sidecar keeps, or null with `provenance_note` saying why). A broken
+// `provenance` the sidecar keeps, or null with `provenance_note` saying why). A check
+// validates before it says ask, as record would with the same `--slice` options. The
+// validator's warnings are `warning: ` diagnostics. A broken
 // call (unreadable file, a tampered approved copy, git failing) is exit 2, and so is a
 // record while a product choice of the night waits (night-notes.ts). In the night a session
 // of `odin run` records only on an answer kept for the file, else it is an `ask` too
@@ -81,6 +83,7 @@ const resultFor = (artifact: string, result: ApprovalResult): CommandResult => {
 			exitCode,
 			summary,
 			data: { decision: result.decision, artifact, ...data },
+			diagnostics: result.warnings.map((warning) => `warning: ${warning}`),
 		}) as const;
 	switch (result.decision) {
 		case "keep":
@@ -118,10 +121,7 @@ const parse = (args: readonly string[]) => {
 		throw new UsageError(
 			`unknown action: ${action} (expected check or record)`,
 		);
-	const slices = values.slice ?? [];
-	if (action === "check" && slices.length)
-		throw new UsageError("--slice is for record only");
-	return { action, file, slices };
+	return { action, file, slices: values.slice ?? [] };
 };
 
 /** Why the slice file `artifact` may not be approved yet: a product choice that the night
@@ -148,7 +148,7 @@ export const approveCommand: Command = {
 		const { action, file, slices } = parse(args);
 		const artifact = approvalFile(file, cwd);
 		if (action === "check")
-			return resultFor(artifact, checkApproval(artifact, cwd));
+			return resultFor(artifact, checkApproval(artifact, cwd, slices));
 		const refusal = choiceRefusal(artifact);
 		if (refusal !== null) throw new Error(refusal);
 		return resultFor(artifact, recordApproval(artifact, slices, cwd));

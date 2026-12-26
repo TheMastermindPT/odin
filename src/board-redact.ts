@@ -106,16 +106,26 @@ const docOf = <T extends { readonly status: DocStatus }>(
 	return { ...doc, status: { ...status, reason: redact(status.reason) } };
 };
 
-/** A plan with its status and approval redacted; a flat brief may have no approval. */
+/** A plan with its status, approval and contract faults redacted; a flat brief may have no
+    approval. */
 const fileOf = <
-	T extends { readonly status: DocStatus; readonly approval?: Approval },
+	T extends {
+		readonly status: DocStatus;
+		readonly approval?: Approval;
+		readonly contract_faults?: readonly string[];
+	},
 >(
 	file: T,
 	redact: Redact,
-): T =>
-	file.approval === undefined
-		? docOf(file, redact)
-		: { ...docOf(file, redact), approval: redact(file.approval) };
+): T => {
+	const doc = docOf(file, redact);
+	const faults = file.contract_faults;
+	return {
+		...doc,
+		...(file.approval === undefined ? {} : { approval: redact(file.approval) }),
+		...(faults === undefined ? {} : { contract_faults: faults.map(redact) }),
+	};
+};
 
 const acceptanceOf = (one: Acceptance, redact: Redact): Acceptance => {
 	if (one.state === "awaiting") return one;

@@ -282,8 +282,10 @@ export const readNext = (
 		);
 	};
 
-	const behaviorsOf = ({ abs, contract }: Built): readonly ContractBehavior[] =>
-		parseTestContract(readFileSync(abs, "utf-8"), contract).behaviors;
+	const contractOf = ({ abs, contract }: Built) =>
+		parseTestContract(readFileSync(abs, "utf-8"), contract);
+	const behaviorsOf = (built: Built): readonly ContractBehavior[] =>
+		contractOf(built).behaviors;
 
 	/** The words that make a call run from the top folder when its caller is not there. */
 	const runFolder = (line: string): readonly string[] =>
@@ -298,6 +300,7 @@ export const readNext = (
 			proof.rows.filter(
 				(r) => r.feature === built.feature && r.slice === built.contract,
 			),
+		untested: (built) => contractOf(built).faults.map(({ said }) => said),
 		behaviours: (built): Owed[] =>
 			behaviorsOf(built).map((b) => ({
 				id: b.id,

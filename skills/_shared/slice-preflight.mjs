@@ -18,8 +18,9 @@
 // found, the lines stop before `--` and one `diagnostic: reprove lines need a runner`
 // line says why, so a line is never mistaken for a complete call. Each line is quoted for
 // a POSIX shell (shell-word.mjs): a word holding spaces or a `'` (a test title) is
-// single-quoted, so the line is pasted after `odin reprove-red` unchanged. A behavior's
-// whole-file tests make one line per language, each with `--language python|other` and
+// single-quoted, so the line is pasted after `odin reprove-red` unchanged. The tests of
+// one JS/TS file that would make the same run share a line (reprove-groups.mjs); a pytest
+// test always has its own. A behavior's whole-file tests make one line per language, each with `--language python|other` and
 // its own runner, so a slice with tests in Python and another language re-proves both
 // (odin#3). A path of neither language (a data file) joins no line beside them; a
 // behavior of such paths only makes one line without `--language`.
@@ -54,7 +55,9 @@
 //   node slice-preflight.mjs --artifact <brief.md> --slice <slice-id>
 //                            --base <rev> --candidate <rev> [--evidence <path>]...
 // Prints `preflight: clean` (exit 0), `preflight: partial` (exit 0: some Test lines
-// could not be read and are listed as `unchecked:`, never reported clean; so is each
+// could not be read and are listed as `unchecked:`, never reported clean; so is a behavior
+// ID that stands twice in the contract, or an item meant as a behavior that is not read as
+// one, `contract line <n>: ...` (contract-faults.mjs); and so is each
 // Python file the ast facts could not decide for, `<path>: python unavailable: <why>;
 // text scanner used`, `<path>: unsure: <why>; text scanner used` or `<path>: broken:
 // <why>`, facts/python-tests.mjs; each JS/TS file ast-grep cannot read,
@@ -98,6 +101,7 @@ import {
 	resolveTestPath,
 	titlesIn,
 } from "./repo-view.mjs";
+import { groupedLines } from "./reprove-groups.mjs";
 import { languageOfPath } from "./reprove-language.mjs";
 import { isJs, runnerTail } from "./runners.mjs";
 import { shellLine } from "./shell-word.mjs";
@@ -548,8 +552,9 @@ const unreadPins = (repo, behaviors) => {
     either kind, `--expect green` calls on the slice's base for its refactor pins and on
     the candidate for `unread` (unreadPins, and earlier-proofs.mjs `owed` with no `id`: no
     behavior of this contract), and the runner's diagnostics of both: `{ reprove,
-    reprovePin, calls, runner }`, `calls` the lines of both with the behaviors each proves
-    (callsOf). */
+    reprovePin, calls, runner }`: the first two are the lines to run, the tests of one
+    JS/TS file joined (reprove-groups.mjs), `calls` one line per test of both with the
+    behaviors each proves (callsOf). */
 const reprovePlans = (repo, revs, behaviors, unread) => {
 	const red = reprovePlan(
 		repo,
@@ -570,8 +575,8 @@ const reprovePlans = (repo, revs, behaviors, unread) => {
 		["--expect", "green"],
 	);
 	return {
-		reprove: [...red.reprove.keys()],
-		reprovePin: [...pins.reprove.keys()],
+		reprove: groupedLines([...red.reprove.keys()]),
+		reprovePin: groupedLines([...pins.reprove.keys()]),
 		calls: [...callsOf("red", red.reprove), ...callsOf("pin", pins.reprove)],
 		runner: [...new Set([...red.runner, ...pins.runner])],
 	};
@@ -609,24 +614,36 @@ const resolveRepo = (cwd, options) => {
 	return { root, candidate, base };
 };
 
-/** The slice's behaviors and TDD exemptions; throws when the contract has neither. A
-    contract of TDD-exempt items only (a docs slice) has no behaviors and is checkable. */
+const contractLine = ({ line, problem }) => `contract line ${line}: ${problem}`;
+
+/** The slice's behaviors, and as `unread` what in its contract no test would answer for
+    (contract-faults.mjs): never clean, and no finding either, since the contract may be
+    approved already. Throws when the contract has neither a behavior nor a TDD exemption;
+    one of TDD-exempt items only (a docs slice) has no behaviors and is checkable. */
 const loadBehaviors = (options, cwd) => {
-	const { behaviors, exempt } = parseTestContract(
+	const { behaviors, exempt, faults, doubts } = parseTestContract(
 		readFileSync(resolve(cwd, options.artifact), "utf-8"),
 		options.slice,
 	);
+	const unread = faults.map(contractLine);
 	if (behaviors.length === 0 && exempt.length === 0)
 		throw new Error(
-			`\`### Test Contract: ${options.slice}\` has no Behavior entries and no TDD-exempt item`,
+			[
+				`\`### Test Contract: ${options.slice}\` has no Behavior entries and no TDD-exempt item`,
+				...unread,
+			].join("; "),
 		);
 	return {
 		behaviors,
-		diagnostics: behaviors.length
-			? []
-			: [
-					"every item of the contract is TDD-exempt: no test to check or re-prove",
-				],
+		unread,
+		diagnostics: [
+			...(behaviors.length
+				? []
+				: [
+						"every item of the contract is TDD-exempt: no test to check or re-prove",
+					]),
+			...doubts.map(contractLine),
+		],
 	};
 };
 
@@ -682,7 +699,7 @@ const preflight = (options, cwd) => {
 /** The checks of one call in the resolved repository, under its `config`, reading
     its `views` (preflight). */
 const checks = (options, cwd, { root, candidate, base, config, views }) => {
-	const { behaviors, diagnostics } = loadBehaviors(options, cwd);
+	const { behaviors, unread, diagnostics } = loadBehaviors(options, cwd);
 	const artifact = resolve(cwd, options.artifact);
 	const order = earlierSlices({ artifact, slice: options.slice, root, base });
 	const renames = once(() => renameHistory(root, base));
@@ -722,10 +739,13 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 			config.secrets.allow,
 		),
 	];
-	const unchecked = tests.behaviors.flatMap((b) => [
-		...b.unchecked.map((u) => `${b.id} line ${u.line}: ${u.text}`),
-		...(b.unsure ?? []),
-	]);
+	const unchecked = [
+		...unread,
+		...tests.behaviors.flatMap((b) => [
+			...b.unchecked.map((u) => `${b.id} line ${u.line}: ${u.text}`),
+			...(b.unsure ?? []),
+		]),
+	];
 	// Runners only: a snapshot worktree lacks the caller's gitignored installs
 	// (node_modules, .venv), while everything else stays read from `root`.
 	const runners = { root: options.runnerRoot ?? root, config };
@@ -768,8 +788,9 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
     base, candidate (full SHAs), findings, unchecked, diagnostics, reprove, reprovePin,
     rerunPin, calls, unnamed, earlierProofs, ownSettled }`, each list without its CLI prefix
     (`finding: `, `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
-    `calls` is the lines of both plans, each `{ kind, line, behaviors }` with the ids it
-    proves; `unnamed` is `{ behavior, tests, fix }` per Test line that names several Python
+    `reprove` and `reprovePin` name every test of one JS/TS file in one line
+    (reprove-groups.mjs); `calls` is both plans with one line per test, each `{ kind, line,
+    behaviors }` with the ids it proves, since the record is asked test by test; `unnamed` is `{ behavior, tests, fix }` per Test line that names several Python
     tests, `tests` their `--test` ids and `fix` what to write on the line;
     `earlierProofs` is earlier-proofs.mjs's entries, and
     `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.

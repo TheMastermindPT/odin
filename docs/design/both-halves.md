@@ -88,6 +88,36 @@ prove it now.
 An older Odin still reads the new lines. It sees the red and not the second half. A table
 proven by its red cases is still `not-red (mixed)` to it.
 
+## Several tests in one call
+
+A call makes two runs, base and commit. Vitest, Jest and Playwright get the test file, not
+the test, so ten tests of one file in ten calls ran that file twenty times and read one
+result out of each run. `odin preflight` and `odin next` now name all of them in one call
+(`skills/_shared/reprove-groups.mjs`). The run is the very same one, so nothing is less
+strict: what a test may owe to its neighbours, the time limit and what breaks the run are
+what they were. A broken group has no fallback to single calls, since each of them would
+make that run again; no test of it counts as red or passed.
+
+Measured with ten tests of one file in a small repository: 10 calls, 20 runs and 65 s
+before, 1 call, 2 runs and 8 s after.
+
+Tests of two files are not joined. They would run beside each other in one copy, and one
+file that breaks the run would take the other with it.
+
+pytest tests are not joined at all. pytest gets one test and runs it alone, so today a
+test proves itself. In a joined run, test B can pass on the commit only by what test A left
+in memory or on disk. We looked at three ways to keep it as strict:
+
+- **A second run in reverse order.** It is not enough with three tests. When A and C both
+  leave what B needs, B passes in both orders and fails alone. Tried with the real pytest:
+  both orders said `acceptable` for B, and B alone was `changes-required`. The base side has
+  the same gap, where A and C may both break B.
+- **A process for each test in one copy.** Memory is clean, but files left in the copy are
+  not, and pytest still starts twenty times for ten tests. It saves the copies only.
+- **A process and a clean copy for each test.** That is a call for each test, as today.
+
+So no safe form makes fewer pytest runs.
+
 ## Cost
 
 One more run of the same tests, after the ones on the base and never beside them; two more

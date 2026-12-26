@@ -45,6 +45,23 @@ it(
 );
 
 it(
+	"one that cannot be recorded goes to a session to repair, a few times, and is no trial",
+	() => {
+		const w = waitingWorld(temp());
+		put(w.main, S2, sliceText({ ...DOC, ids: ["B1", "B1"] }));
+		intentReviews(w);
+		const during = [1, 2, 3, 4].flatMap((n) => turn(w, n));
+		const stop = run(w, [], { during });
+		expect(w.claude.calls().map((c) => c.prompt)).toEqual(
+			Array(2).fill(`/odin:design ${S2}`),
+		);
+		expect(stop.data.state).toBe("contract-invalid");
+		expect(isThere(w, TRIAL)).toBe(false);
+	},
+	TIMEOUT,
+);
+
+it(
 	"a session that brought no report on it is not followed by a second one",
 	() => {
 		const w = waitingWorld(temp());

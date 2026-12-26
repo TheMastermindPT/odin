@@ -1,5 +1,5 @@
 // tests/odin-run-night-steps.test.mjs: how many steps `odin run` takes in a night
-// (src/run-night.ts NIGHT_STEPS). One case, in a file of its own since it takes sixteen
+// (src/run-night.ts NIGHT_STEPS). One case, in a file of its own since it takes twelve
 // steps. The real `claude` is never called.
 
 import { afterEach, expect, it } from "vitest";
@@ -35,14 +35,14 @@ it(
 			during: [session(1, () => build(w)), edits(2), edits(3), edits(4)],
 			most: 540_000,
 		});
-		// Each new commit owes its preflight and two reds; the third session that changes
-		// the code and gets no review on record is the last.
-		expect(stop.data.steps).toHaveLength(16);
+		// Each new commit owes its preflight and its reds in one call; the third session that
+		// changes the code and gets no review on record is the last.
+		expect(stop.data.steps).toHaveLength(12);
 		expect(stop.data).toMatchObject({
 			stopped: "person",
 			state: "review-or-accept",
 		});
 	},
-	// Sixteen steps in one test, on a computer that may be busy.
+	// Twelve steps in one test, on a computer that may be busy.
 	scaled(600_000),
 );

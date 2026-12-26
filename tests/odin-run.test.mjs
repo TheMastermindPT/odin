@@ -38,6 +38,7 @@ import {
 	sliceText,
 	withRunner,
 	world,
+	writtenSlice,
 } from "./helpers/next-fixtures.mjs";
 import {
 	commonDirOf,
@@ -193,8 +194,6 @@ describe("a whole slice", () => {
 				"alpha s1: preflight    ok",
 				"alpha s1: reprove-red  running",
 				"alpha s1: reprove-red  ok",
-				"alpha s1: reprove-red  running",
-				"alpha s1: reprove-red  ok",
 			]);
 			expect(text).toMatch(
 				/^STOP: odin next cannot tell whether the candidate review of s1 .*accepts it/,
@@ -208,9 +207,43 @@ describe("a whole slice", () => {
 				"finished",
 				"ok",
 				"ok",
-				"ok",
 			]);
 			expect(validate(envelope.data, runCommand.dataSchema)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a slice with tests in two files gets two reprove-red steps in a row",
+		() => {
+			const w = toBuild();
+			const written = [
+				["Test: `B1: adds` in `tests/a.test.mjs`"],
+				["Test: `works` in `tests/b.test.mjs`"],
+			];
+			approved(w.main, S1, writtenSlice(written), ["parse-v1"]);
+			const { envelope, said } = run(w, {
+				during: [
+					() => {
+						w.claude.called(1);
+						put(w.dir, "tests/b.test.mjs", 'it("works", () => {});\n');
+						build(w);
+						w.claude.end();
+					},
+				],
+			});
+			expect(envelope.data).toMatchObject({
+				stopped: "person",
+				state: "review-or-accept",
+			});
+			expect(said.slice(-6)).toEqual([
+				"alpha s1: preflight    running",
+				"alpha s1: preflight    ok",
+				"alpha s1: reprove-red  running",
+				"alpha s1: reprove-red  ok",
+				"alpha s1: reprove-red  running",
+				"alpha s1: reprove-red  ok",
+			]);
 		},
 		TIMEOUT,
 	);
@@ -267,7 +300,7 @@ describe("a whole slice", () => {
 			expect(said.indexOf(line)).toBe(
 				said.indexOf("alpha s1: preflight    running") - 1,
 			);
-			expect(said.filter((l) => l.endsWith("running"))).toHaveLength(3);
+			expect(said.filter((l) => l.endsWith("running"))).toHaveLength(2);
 		},
 		TIMEOUT,
 	);
@@ -699,6 +732,32 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 });
 
 describe("R5 the same answer of odin next twice", () => {
+	it(
+		"a contract that cannot be recorded gets one session, and a stop when that repairs nothing",
+		() => {
+			const w = toBuild();
+			const s2 = sliceText({ contracts: ["s2-v1"], status: "in-review" });
+			const again = "- **Behavior B1**: It never works.\n";
+			put(w.main, S2, s2.replace("\n## Write set", `${again}\n## Write set`));
+			const { envelope, text } = run(w, {
+				during: [
+					() => {
+						w.claude.called(1);
+						// A line above the fault is no repair of it.
+						const file = join(w.main, S2);
+						const old = readFileSync(file, "utf-8");
+						writeFileSync(file, old.replace("# Slice\n", "# Slice\n\nMore.\n"));
+					},
+					() => w.claude.end("Done."),
+				],
+			});
+			expect(envelope.data.stopped).toBe("nothing-changed");
+			expect(text).toMatch(/^STOP: nothing changed: .*\/odin:design .*02-s2/);
+			expect(w.claude.calls()).toHaveLength(1);
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a session that recorded nothing stops the run with its last words, and can be answered",
 		() => {

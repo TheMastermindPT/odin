@@ -35,6 +35,10 @@
 // Step, Built, Owed, ProofCall, Missing, Review, Ending, SliceLook, ChainLook.
 
 import type { Unproven } from "../skills/_shared/acceptance.mjs";
+import {
+	groupedLines,
+	joinedLines,
+} from "../skills/_shared/reprove-groups.mjs";
 import { UNREAD_WAYS } from "../skills/_shared/reprove-pin.mjs";
 import { factOf } from "./green-half.ts";
 import type { SuiteOwed } from "./hand-merge.ts";
@@ -171,17 +175,19 @@ export type SliceLook = {
 	/** Each test that ran for the built contract at its candidate. */
 	readonly runs: (built: Built) => readonly Run[];
 	readonly behaviours: (built: Built) => readonly Owed[];
-	/** Every reprove-red call preflight's own check prints for the built slice. */
+	/** Every reprove-red call of preflight's own check for the built slice, one per test. */
 	readonly calls: (built: Built) => readonly ProofCall[];
 	/** The behaviours with a Test line that names several tests, and what to write on it. */
 	readonly unnamed: (built: Built) => readonly Unnamed[];
+	/** What the contract holds that no test answers for, a sentence each. */
+	readonly untested: (built: Built) => readonly string[];
 	/** Tells the caller something that changes no step. */
 	readonly note: (text: string) => void;
 	/** The same for what the developer must see before they accept. */
 	readonly toDecide: (text: string) => void;
 };
 
-/** One reprove-red call preflight's check prints, and what the record holds of it. */
+/** One reprove-red call of preflight's check, and what the record holds of it. */
 type ProofCall = {
 	readonly kind: "red" | "pin";
 	/** The words after `odin reprove-red`; without a runner they stop before `--`. */
@@ -360,9 +366,11 @@ const noteOthers = (
     at the candidate is not proven, then each behaviour the plan names no call for. A call
     counts by its test, not by its behaviour: a behaviour with tests in two files owes
     both runs. A run of any other test (a title typed wrong, a helper's test) decides
-    nothing: it is only noted. The proven reds that only some cases made go to the
-    developer who accepts. */
+    nothing: it is only noted. The proven reds that only some cases made, and what the
+    contract holds that no test answers for, go to the developer who accepts. */
 const owedProofs = (look: SliceLook, built: Built): OwedProof[] => {
+	for (const said of look.untested(built))
+		look.toDecide(`${built.contract}: ${said}.`);
 	for (const said of redInCases(look, built)) look.toDecide(said);
 	const calls = look.calls(built);
 	const planned = new Set(calls.flatMap((c) => c.behaviours));
@@ -435,10 +443,16 @@ const owedLine = (
 const nameTest = (file: string, fix: string): string =>
 	`${fix}; do it in ${file}, then the developer approves the contract again`;
 
-/** What makes the first proof owed: preflight's own call, or who works on the file. */
-const nextOf = (file: string, { call, fix }: OwedProof): string => {
-	if (fix !== undefined) return `none (${nameTest(file, fix)})`;
-	return call?.hasRunner ? `odin reprove-red ${call.line}` : implement(file);
+/** What makes the first proof owed: preflight's own call, with the others owed that the same
+    run proves (reprove-groups.mjs), or who works on the file. */
+const nextOf = (file: string, owed: readonly OwedProof[]): string => {
+	const [first] = owed;
+	if (first?.fix !== undefined) return `none (${nameTest(file, first.fix)})`;
+	if (!first?.call?.hasRunner) return implement(file);
+	const lines = owed.flatMap(({ call, fix }) =>
+		call !== null && fix === undefined ? [call.line] : [],
+	);
+	return `odin reprove-red ${groupedLines(lines)[0]}`;
 };
 
 /** True for a planned red whose record is from before Odin read the cases of a `mixed` test
@@ -472,7 +486,7 @@ const owedStep = (
 	return step({
 		state: "red-owed",
 		stage: "implement",
-		next: nextOf(built.file, first),
+		next: nextOf(built.file, owed),
 		reason: `${first.label} owes its ${first.kind} at ${c7}`,
 		gate: { name: "proof", state: stale ? "stale" : "pending", evidence },
 	});
@@ -658,10 +672,28 @@ const runOf = (built: Built, owed: OwedProof): string => {
 	const again = isNotGreen(owed)
 		? "when the test needs an ignored file, a build or a service, make it in the command"
 		: "only when the run itself went wrong";
-	return hasFailed(owed) && !isUnreadMixed(owed)
+	return waitsForFix(owed)
 		? `${ways}, commit, and prove the new commit; ${again}, run again: ${call}`
 		: call;
 };
+
+/** `owed` with each call that only has to run joined with the others that make the same run
+    (reprove-groups.mjs). One whose test ran and failed keeps its own: it waits for a fix. */
+const withJoinedCalls = (owed: readonly OwedProof[]): OwedProof[] => {
+	const lines = owed
+		.filter((o) => !waitsForFix(o))
+		.flatMap(({ call }) => call?.line ?? []);
+	const lineFor = new Map(joinedLines(lines).map((to, i) => [lines[i], to]));
+	return owed.map((o) => {
+		if (o.call === null) return o;
+		const { line } = o.call;
+		return { ...o, call: { ...o.call, line: lineFor.get(line) ?? line } };
+	});
+};
+
+/** True for a proof whose test ran and did not hold: the same call says the same again. */
+const waitsForFix = (owed: OwedProof): boolean =>
+	hasFailed(owed) && !isUnreadMixed(owed);
 
 /** True for a red whose test did not pass on the slice's commit. */
 const isNotGreen = ({ kind, state }: OwedProof): boolean =>
@@ -708,7 +740,7 @@ export const missingOf = (look: SliceLook, built: Built): Missing[] => {
 	if (line === null || ["broken", "changes-required"].includes(line.verdict))
 		return [missingPreflight(built, preflightStep(built, line) ?? owed)];
 	const rows = look.rows(built);
-	return owedProofs(look, built).map((o) => ({
+	return withJoinedCalls(owedProofs(look, built)).map((o) => ({
 		what: `${built.contract} ${owedLine(rows, o, built)}`,
 		name: `${built.contract} ${o.label} (${o.kind})`,
 		run: runOf(built, o),

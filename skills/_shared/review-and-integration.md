@@ -53,6 +53,10 @@ base and candidate (`odin-commands.md`, **Worked-Out Arguments, --get And NEXT**
 an argument given always wins. When `odin preflight` matches tests by behaviour ID
 alone, it names and leaves out tests unchanged since the base and lists undecidable
 ones in `data.unchecked` (`odin-commands.md`, **Re-proof Links And Follow-Up Runs**).
+A `contract line` entry in `data.unchecked` is a fault of the contract itself: a behavior
+no test answers for (`test-contract-authoring.md`). In a `fix<N>` contract, repair the
+text and run the preflight again. In an approved contract, leave the text and tell the
+reviewers and the developer; only a changed contract, through `/odin:revise`, settles it.
 
 ## Candidate Identity
 
