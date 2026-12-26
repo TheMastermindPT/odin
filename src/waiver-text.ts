@@ -8,8 +8,8 @@
 //
 // `id` is a hash of the whole text and the full commit, and it is in the question. So one
 // proof, one word of the reason or another commit makes another question, also where the
-// words that are shown are the same. `<slice>` is a hash of the feature and the slice, by
-// which the lists of a slice are found again (listsOf).
+// words that are shown are the same. `<slice>` is a hash of the feature, the slice and
+// the commit, by which the lists of an accepted commit are found again (listsOf).
 //
 // An older odin always asked the whole text, with the kinds in another order. A yes to that
 // one still counts (`older`): it named the very same things.
@@ -57,9 +57,9 @@ const hashOf = (parts: readonly string[], length: number): string =>
 		.digest("hex")
 		.slice(0, length);
 
-/** How the name of every list of the slice in `file` starts. */
-export const listsOf = (place: Pick<WaiverPlace, "file">): string =>
-	`${hashOf([featureIn(place), sliceIn(place)], 8)}-`;
+/** How the name of every list of the slice in `file` at `commit` starts. */
+export const listsOf = (place: Pick<WaiverPlace, "file" | "commit">): string =>
+	`${hashOf([featureIn(place), sliceIn(place), place.commit], 8)}-`;
 
 /** A longer path is named from the repository's git folder. */
 const LIST_PATH_MAX = 200;

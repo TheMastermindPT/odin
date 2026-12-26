@@ -8,6 +8,7 @@ import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { waiverQuestion } from "../src/accept-gate.ts";
 import { decisionOf, planAt } from "../src/run-decision.ts";
 import { accept, answer, on } from "./helpers/accept-fixtures.mjs";
@@ -15,12 +16,15 @@ import {
 	approved,
 	commit,
 	INTENT,
+	intentText,
 	passedAt,
 	preflightAt,
 	S1,
+	sliceText,
 	world,
 	writtenSlice,
 } from "./helpers/next-fixtures.mjs";
+import { run, twoWorktrees } from "./helpers/run-window.mjs";
 import { commonDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -176,6 +180,26 @@ describe("the failures in a long question", () => {
 		expect(text).toContain("B-checkout-checkout");
 	});
 
+	it.each([
+		["without a test", undefined, "orders-v1 its whole test files (red): boom"],
+		["with only a test", "tests/one.test.ts::adds two", "adds two"],
+	])("a failed proof of no behavior %s has a name", (_, test, said) => {
+		const whole = {
+			...proof("B1", { waivable: "red", told: "boom" }),
+			name: "orders-v1 its whole test files (red)",
+			about: { contract: "orders-v1", behaviours: [], test },
+		};
+		for (const failures of [1, 20]) {
+			const text = ask([
+				whole,
+				...failing(failures),
+				...proofs(40, undefined, 50),
+			]);
+			expect(text).toContain(said);
+			expect(text).not.toMatch(/: [:;,.]/);
+		}
+	});
+
 	it("has no characters that turn the reading order", () => {
 		const turned = `${FAILURE} \u202egnp.exe\u2069`;
 		const some = proofs(12, () => ({ waivable: "red", told: turned }));
@@ -202,8 +226,8 @@ describe("the list of a long question", () => {
 		commit(w.dir, files[0], tests, "tests");
 		const Y = commit(w.dir, files[1], tests, "tests");
 		preflightAt(w.dir, Y, "acceptable", on(w));
-		const waive = (why = WHY) =>
-			accept(w.dir, S1, "--commit", Y, "--unproven", why);
+		const waive = (why = WHY, at = Y) =>
+			accept(w.dir, S1, "--commit", at, "--unproven", why);
 		return { ...w, waive, lists: join(commonDirOf(w.dir), "odin", "unproven") };
 	};
 
@@ -222,7 +246,7 @@ describe("the list of a long question", () => {
 	);
 
 	it(
-		"goes once the acceptance is recorded, with the slice's older ones and no other's",
+		"goes once the acceptance is recorded, with those of that commit and no other slice's",
 		() => {
 			const w = owing();
 			w.waive(`${WHY} yet`);
@@ -235,6 +259,22 @@ describe("the list of a long question", () => {
 			expect(existsSync(other)).toBe(true);
 			expect(readdirSync(w.lists)).toHaveLength(1);
 			rmSync(other);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"stays for a question about another commit of the slice, which may be open elsewhere",
+		() => {
+			const w = owing();
+			const { question } = w.waive().envelope.data;
+			const Z = commit(w.dir, "src/z.mjs", "z\n", "more");
+			preflightAt(w.dir, Z, "acceptable", on(w));
+			const later = w.waive(WHY, Z).envelope.data.question.question;
+			const [name] = /[0-9a-f]{8}-[0-9a-f]{12}\.md/.exec(later);
+			answer(w.dir, question.question, "Accept without proof");
+			expect(w.waive().exitCode).toBe(0);
+			expect(readdirSync(w.lists)).toEqual([name]);
 		},
 		TIMEOUT,
 	);
@@ -284,6 +324,35 @@ describe("an approval of many files in odin run", () => {
 				(i) => `${i + 10}-${"orders-".repeat(10)}`,
 			);
 			expect(decide).toThrow(/do not fit in one question.*40 files/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"odin run then stops with the command for the first few files as the next step",
+		() => {
+			const w = twoWorktrees(temp());
+			put(w.main, INTENT, intentText().replace("It works.", "It works well."));
+			const folder = INTENT.replace("intent.md", "slices");
+			const names = Array.from(
+				{ length: 30 },
+				(_, i) => `${folder}/${i + 10}-${"orders-".repeat(10)}s.md`,
+			);
+			for (const [i, name] of names.entries()) {
+				const text = sliceText({ contracts: [`c${i}-v1`] });
+				approved(w.main, name, text, [`c${i}-v1`]);
+				put(w.main, name, text.replace("It works.", "It works well."));
+			}
+			const { exitCode, envelope } = run(w);
+			expect(exitCode, JSON.stringify(envelope)).toBe(2);
+			expect(envelope.summary).toContain("do not fit in one question");
+			const files = [INTENT, names[0], names[1]];
+			expect(envelope.next.split("; ").map(shellWords)).toEqual(
+				files.map((file) => [
+					...["odin", "approve", "check"],
+					realPosix(join(w.main, file)),
+				]),
+			);
 		},
 		TIMEOUT,
 	);

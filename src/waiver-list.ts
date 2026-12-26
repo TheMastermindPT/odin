@@ -1,6 +1,6 @@
 // waiver-list.ts: the file with the whole list that a shortened question of `odin accept
 // --unproven` names (waiver-text.ts): written before the question is asked, and removed once
-// the acceptance of the slice is recorded, which names every proof itself.
+// the acceptance of that commit is recorded, which names every proof itself.
 //
 // Importable: keepList, dropLists.
 
@@ -33,9 +33,10 @@ export const keepList = (
 	}
 };
 
-/** Removes the lists of the slice: why that failed, else null. */
+/** Removes the lists of the slice at the commit that was accepted: why that failed, else
+    null. One of another commit stays: a question open in another worktree may name it. */
 export const dropLists = (
-	place: Pick<WaiverPlace, "file" | "lists">,
+	place: Pick<WaiverPlace, "file" | "commit" | "lists">,
 ): string | null => {
 	if (!existsSync(place.lists)) return null;
 	try {
