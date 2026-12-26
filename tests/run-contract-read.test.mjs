@@ -92,8 +92,14 @@ describe("a contract that every reader read without a blocker", () => {
 	);
 
 	it.each([
-		[2, "reported 2 open product choices in its contract"],
-		[null, "did not say whether its contract leaves a product choice open"],
+		[
+			2,
+			"reported 2 open product choices in its contract that slices above rest on",
+		],
+		[
+			null,
+			"did not say whether its contract leaves a product choice open that slices above rest on",
+		],
 	])(
 		"of which one reader says %s of open choices",
 		(openChoices, why) => {

@@ -9,9 +9,11 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordApproval } from "../skills/_shared/approval.mjs";
+import { runCli } from "../src/cli.ts";
 import { planAt } from "../src/run-decision.ts";
 import { openTrial } from "../src/run-trial.ts";
 import { settleTrial } from "../src/run-trial-end.ts";
+import { isOldTrial, trialsIn } from "../src/trial-branch.ts";
 import { commit, S1, S2, sliceText } from "./helpers/next-fixtures.mjs";
 import {
 	accept,
@@ -28,7 +30,7 @@ import {
 	TRIAL,
 	tip,
 } from "./helpers/night-fixtures.mjs";
-import { run } from "./helpers/run-window.mjs";
+import { atCall, nightOff, nightOn, run } from "./helpers/run-window.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -132,6 +134,36 @@ describe("the question", () => {
 		TIMEOUT,
 	);
 });
+
+it(
+	"a choice of s2 turned round is changed there, and makes s3 old: its question says so before",
+	() => {
+		const w = morning();
+		nightOn(w.main);
+		const words = ["--what=Which first?", "--took=old", "--instead=new"];
+		const more = ["--why=as today", "--undo=a line", "--rests-above=no"];
+		const args = ["night", "took", "--slice=s2", "--kind=product"];
+		runCli([...args, ...words, ...more], { cwd: w.dir });
+		nightOff(w.main);
+		accept(w, S1, w.Y);
+		const stop = run(w);
+		expect(stop.data.asked).toContain(
+			"The night built s3 on s2: when you turn this round, it is put on the changed s2 and owes its proofs again.",
+		);
+		pick(w, stop, "2. Turn it round");
+		let branch;
+		const changes = atCall(w, 1, () => {
+			branch = branchOf(w.dir);
+			commit(w.dir, "src/b.mjs", "new\n", "s2 turned");
+			w.claude.end();
+		});
+		run(w, ["--max-steps", "1"], { during: [changes] });
+		expect(branch).toBe(TRIAL);
+		const third = trialsIn(w.dir).find(({ slice }) => slice.id === "s3");
+		expect(isOldTrial(third)).toBe(true);
+	},
+	TIMEOUT,
+);
 
 describe("the lowest of two trials", () => {
 	it(

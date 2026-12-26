@@ -8,7 +8,7 @@
 //                                                                       (on one line)
 //
 // None, two, a malformed one or text after it is `no-result-line`. `open-choices` counts
-// the product choices that the contract leaves open. A line without it, as older reviewers
+// the product choices that the contract leaves open and that later slices rest on. A line without it, as older reviewers
 // wrote, gives null: not known, so nobody takes it for none.
 //
 // The rest of the report can only contradict that line, and only by a blocker or a

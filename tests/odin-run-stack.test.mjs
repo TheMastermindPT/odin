@@ -1,14 +1,17 @@
 // tests/odin-run-stack.test.mjs: a trial that stands on another one (src/run-trial.ts,
 // run-shift.ts). The rules behind every case: the night builds on a proven trial only when
-// each reader of that one said that its contract leaves no product choice open
-// (run-contract-read.test.mjs has the ways in which they did not), and never has more trials
+// no product choice of that one is open that a slice above would have to be done again for,
+// by its readers (run-contract-read.test.mjs) and by the session that took it
+// (night-choices.test.mjs), the stricter of the two, and never has more trials
 // than `night.max_trials`; each has a branch of its own. The morning is in
 // odin-run-trials-asked.test.mjs. What stands there before the case begins is made without
 // sessions (builtTrial). The real `claude` is never called.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { commit, sliceText } from "./helpers/next-fixtures.mjs";
+import { runCli } from "../src/cli.ts";
+import { commit, S1, S2, sliceText } from "./helpers/next-fixtures.mjs";
 import {
+	accept,
 	branchOf,
 	builtTrial,
 	DOC,
@@ -20,7 +23,7 @@ import {
 	tip,
 } from "./helpers/night-fixtures.mjs";
 import { ROLES } from "./helpers/review-fixtures.mjs";
-import { atCall, nightOn, run } from "./helpers/run-window.mjs";
+import { atCall, nightOff, nightOn, run, turn } from "./helpers/run-window.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -80,6 +83,52 @@ it(
 	},
 	TIMEOUT,
 );
+
+/** The night takes a product choice for s2, in a session of it. */
+const took = (w, ...more) => {
+	const { exitCode, text } = runCli(
+		[
+			...["night", "took", "--slice=s2", "--kind=product", "--undo=one line"],
+			...["--what=Which comes first?", "--took=the older", "--instead=the new"],
+			...["--why=as today", ...more],
+		],
+		{ cwd: w.dir },
+	);
+	expect(exitCode, text).toBe(0);
+};
+
+describe("a product choice that the night took for a trial", () => {
+	it(
+		"and that no slice above rests on lets the next one be built, and is asked in the morning",
+		() => {
+			const w = evening();
+			took(w, "--rests-above=no");
+			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
+			expect(prompts(w)).toEqual([
+				expect.stringMatching(/^\/odin:design .* s3$/),
+			]);
+			nightOff(w.main);
+			accept(w, S1, w.Y);
+			expect(run(w).data.asked).toContain("Which comes first?");
+			expect(accept(w, S2, w.Z).data.decision).toBe("refused");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"holds the next one back when nobody said whether it rests on it",
+		() => {
+			const w = evening();
+			took(w);
+			const stop = run(w, [], { most: 60_000 });
+			expect(prompts(w)).toEqual([]);
+			expect(stop.said.join("\n")).toContain(
+				"no slice is built on it: nobody said whether slices above rest on the choice #1",
+			);
+		},
+		TIMEOUT,
+	);
+});
 
 describe("no slice is built on a trial", () => {
 	it(

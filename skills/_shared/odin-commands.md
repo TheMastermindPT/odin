@@ -739,7 +739,10 @@ of a skill that says to ask the developer:
   computer goes on once `odin run` is started again.
 
 Every such choice is recorded with `odin night took --slice <id> --kind <product|finding|procedure>
---what <text> --took <text> --instead <text>... --why <text> --undo <text>`. It is told in
+--what <text> --took <text> --instead <text>... --why <text> --undo <text> --rests-above <yes|no>`.
+The last says whether a slice built on this one would have to be done again if the choice were
+turned round (stored data, a name or rule other slices use, a promise across screens); left
+out, a product choice counts as `yes`. It is told in
 `decision_notes` and in the question about its slice, with how many commits
 rest on it; `odin night choices` lists them all.
 
@@ -765,7 +768,8 @@ none whose worktree has a Claude window open.
   is built on the branch `trial/<feature>-<slice>`, as an ordinary slice file that stays
   unapproved. The first slice of an approved intent may be one too. The next slice is built on a
   proven trial, up to `night.max_trials` (3) in a row, only when each reader wrote
-  `open-choices=0` for the contract below it and the night took no product choice there. Work on
+  `open-choices=0` for the contract below it and the night took no choice there that slices
+  above rest on: the stricter of the two counts. Work on
   another slice checks out that slice's branch. None is built where git tracks `.odin/`.
 
 **In the morning** start `odin run` as ever and ask what it asks. First comes each product

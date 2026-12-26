@@ -101,7 +101,9 @@ import { worktreeFlag } from "./run-target.ts";
 import { supposeWaiting, trialIn } from "./run-trial.ts";
 import { dropTrial } from "./run-trial-end.ts";
 import { atStart, headOf } from "./run-uncommitted.ts";
+import { isTrial } from "./status-artifacts.ts";
 import { type Repo, readRepo } from "./status-git.ts";
+import { placesIn } from "./trial-branch.ts";
 
 type Home = Pick<Repo, "commonDir" | "root">;
 
@@ -357,6 +359,17 @@ const waysOf = ({ took, instead, undo }: NightChoice): readonly Choice[] => {
 	];
 };
 
+/** What turning a choice of the slice `id` round does to the trials that stand on it. */
+const builtAbove = (root: AbsPath, id: string): string => {
+	const at = placesIn(root);
+	const below = at.findIndex(({ slice }) => slice.id === id);
+	if (below === -1) return "";
+	const above = at.slice(below + 1).filter(({ slice }) => isTrial(slice));
+	if (above.length === 0) return "";
+	const names = above.map(({ slice }) => slice.id).join(" and ");
+	return ` The night built ${names} on ${id}: when you turn this round, ${above.length === 1 ? "it is" : "they are"} put on the changed ${id} and ${above.length === 1 ? "owes its" : "owe their"} proofs again.`;
+};
+
 /** The decision about the first product choice of the night that comes before the yes
     `plan` asks for, or null for none. */
 const choiceDecision = (root: AbsPath, plan: Plan): Decision | null => {
@@ -370,7 +383,7 @@ const choiceDecision = (root: AbsPath, plan: Plan): Decision | null => {
 	const choices = isTurned ? settledWays(ruling.to) : waysOf(found);
 	const text = isTurned
 		? `${lead} You asked for: ${ruling.to}. This changed since: ${changedSince(root, found)}. Is that what you wanted?`
-		: `${lead} Why: ${why}. Do you keep it?`;
+		: `${lead} Why: ${why}.${builtAbove(root, slice)} Do you keep it?`;
 	return {
 		...{ label, state: NIGHT_CHOICE, feature, file: null, choices, night: n },
 		...asked(text, choices, [

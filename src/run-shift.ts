@@ -7,6 +7,7 @@
 
 import { TRIAL_NOTE } from "./next-parts.ts";
 import { addChoice, type Choice } from "./night-choices.ts";
+import { whyNoneAbove } from "./night-rests.ts";
 import { openChoiceIn, type Unread, whyUnread } from "./run-contract-read.ts";
 import {
 	changeAsked,
@@ -47,7 +48,7 @@ import {
 } from "./run-trial.ts";
 import { headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
-import { placeOf } from "./trial-branch.ts";
+import { placeOf, placesIn } from "./trial-branch.ts";
 
 type Run = {
 	readonly repo: Repo;
@@ -228,7 +229,7 @@ export class NightShift {
 		const id = stack.at(-1) ?? "";
 		if (step.state !== "accept-owed" || stack.length >= maxTrials(repo))
 			return null;
-		const why = this.#openChoice(step, id);
+		const why = this.#openChoice(id);
 		if (why !== null) {
 			const part = { label: step.label, stage: "trial" };
 			this.#sayOnce(part, `no slice is built on it: ${why}`);
@@ -247,15 +248,17 @@ export class NightShift {
 		return move?.kind === "person" ? null : move;
 	}
 
-	/** Which product choice of the trial `id` is open, by what its readers reported and by
-	    what the night took for the developer; null for none. */
-	#openChoice(step: Plan, id: string): string | null {
+	/** Which product choice of the trial `id`, one that a slice above would have to be done
+	    again for, is open: by what its readers reported, or by what the night took for the
+	    developer. The stricter of the two counts; null when neither names one. */
+	#openChoice(id: string): string | null {
 		const { repo } = this.#run;
-		const [n] = [...step.choices.open, ...step.choices.turned];
-		if (n !== undefined)
-			return `the product choice #${n} waits for the developer`;
 		const place = placeOf(repo.root, id);
-		return place === null ? null : openChoiceIn(repo, place.file);
+		if (place === null) return `odin status reads no slice ${id} here`;
+		const { slug: feature, file } = place;
+		const known = placesIn(repo.root).map(({ slice }) => slice.id);
+		const taken = { feature, slice: id, known };
+		return whyNoneAbove(repo.commonDir, taken) ?? openChoiceIn(repo, file);
 	}
 
 	/** The session that has the contract of `plan` reviewed, which `unread` says it is not;

@@ -5,8 +5,9 @@
 // text it shows (review-log.ts recordIntent), so a word changed after the reviews makes
 // them reviews of another contract.
 //
-// The same reports say how many product choices the contract leaves open (openChoiceIn): with
-// one open, no other trial is built on this one.
+// The same reports say how many product choices the contract leaves open that a slice built on
+// it would have to be done again for (openChoiceIn): with one of these, no other trial is
+// built on this one. Small ones are named in the report, and not counted.
 //
 // Importable: whyUnread, openChoiceIn, Unread.
 
@@ -66,8 +67,8 @@ export const openChoiceIn = (repo: Home, file: AbsPath): string | null => {
 	if (found === undefined) return null;
 	const { role, open_choices: count } = found;
 	return typeof count === "number"
-		? `${role} reported ${count} open product choice${count === 1 ? "" : "s"} in its contract`
-		: `${role} did not say whether its contract leaves a product choice open`;
+		? `${role} reported ${count} open product choice${count === 1 ? "" : "s"} in its contract that slices above rest on`
+		: `${role} did not say whether its contract leaves a product choice open that slices above rest on`;
 };
 
 type Home = Pick<Repo, "commonDir" | "root">;

@@ -8,6 +8,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { runCli } from "../src/cli.ts";
+import { addChoice, readChoices, ruleOn } from "../src/night-choices.ts";
+import { whyNoneAbove } from "../src/night-rests.ts";
 import {
 	commit,
 	INTENT,
@@ -65,6 +67,63 @@ const proven = () => {
 	nightOn(w.dir);
 	return w;
 };
+
+describe("whether a slice may be built above a choice", () => {
+	const asked = { feature: "alpha", slice: "s1", known: ["s1", "s2"] };
+	const given = {
+		...{ feature: "alpha", slice: "s1", instead: ["x"], branch: "b" },
+		...{ what: "w", took: "t", why: "y", undo: "u", commit: null },
+	};
+	const above = (fields, ruling) => {
+		const common = commonDirOf(world(temp(), { build: false }).dir);
+		const n = addChoice(common, { ...given, kind: "product", ...fields });
+		if (ruling !== undefined) ruleOn(common, n, ruling);
+		return whyNoneAbove(common, asked);
+	};
+	const TURN = { ruled: "turn", to: "x", commit: null, contract: null };
+
+	it("a small one, or one that they kept, lets it", () => {
+		expect(above({ rests_above: false })).toBe(null);
+		expect(above({ rests_above: true }, { ruled: "keep" })).toBe(null);
+		expect(above({ kind: "finding" })).toBe(null);
+		expect(above({ slice: "s2" })).toBe(null);
+		expect(above({ feature: "beta" })).toBe(null);
+	});
+
+	it.each([
+		["that rests above", { rests_above: true }, undefined, "slices above rest"],
+		["that does not say", {}, undefined, "nobody said whether"],
+		[
+			"of another kind that rests above",
+			{ kind: "finding", rests_above: true },
+			undefined,
+			"slices above rest",
+		],
+		[
+			"turned round",
+			{ rests_above: false },
+			TURN,
+			"turned the choice #1 round",
+		],
+		["of a slice that nobody knows", { slice: "s9" }, undefined, "nobody said"],
+	])("one %s does not", (_, fields, ruling, why) => {
+		expect(above(fields, ruling)).toContain(why);
+	});
+
+	it("one that cannot be read does not", () => {
+		expect(above({ rests_above: "no" })).toContain("cannot be read");
+	});
+
+	it("is said by the session with yes or no", () => {
+		const w = proven();
+		expect(failed(took(w.dir, { "rests-above": "maybe" }))).toContain(
+			"--rests-above is yes or no",
+		);
+		for (const word of ["yes", "no"]) took(w.dir, { "rests-above": word });
+		const { choices } = readChoices(commonDirOf(w.dir));
+		expect(choices.map((one) => one.rests_above)).toEqual([true, false]);
+	});
+});
 
 describe("a choice that the night took", () => {
 	it(

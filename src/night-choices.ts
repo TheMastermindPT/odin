@@ -43,6 +43,9 @@ type Given = {
 	readonly why: string;
 	/** What it costs to undo it. */
 	readonly undo: string;
+	/** Whether a slice built on this one would have to be done again if it were turned
+	    round (night-rests.ts); absent when nobody said. */
+	readonly rests_above?: boolean;
 	/** The branch and commit checked out when it was taken. */
 	readonly branch: string;
 	readonly commit: string | null;
@@ -86,13 +89,16 @@ const isObject = (value: unknown): value is { readonly [f: string]: unknown } =>
 
 const TEXTS = ["at", "feature", "slice", "what", "took", "why", "undo"];
 
+const isTexts = (value: unknown): boolean =>
+	Array.isArray(value) && value.every((one) => typeof one === "string");
+
 const isChoice = (value: unknown): value is Omit<Choice, "n" | "ruling"> =>
 	isObject(value) &&
-	[...TEXTS, "branch"].every((field) => typeof value[field] === "string") &&
+	isTexts([...TEXTS, "branch"].map((field) => value[field])) &&
 	!Number.isNaN(Date.parse(String(value.at))) &&
 	KINDS.some((kind) => kind === value.kind) &&
-	Array.isArray(value.instead) &&
-	value.instead.every((one) => typeof one === "string") &&
+	isTexts(value.instead) &&
+	["boolean", "undefined"].includes(typeof value.rests_above) &&
 	isTextOrNull(value.commit);
 
 const isTextOrNull = (value: unknown): boolean =>

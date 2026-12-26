@@ -1,5 +1,5 @@
 // night-took.ts: `odin night took --slice <id> --kind <kind> --what <text> --took <text>
-// --instead <text>... --why <text> --undo <text>`, by which a session of `odin run` says
+// --instead <text>... --why <text> --undo <text> [--rests-above yes|no]`, by which a session of `odin run` says
 // what it chose in the night without the developer (night-choices.ts), and `odin night
 // choices`, which lists them all. The program adds the time, the branch and the commit.
 //
@@ -30,6 +30,7 @@ export const TOOK_OPTIONS = {
 	instead: { type: "string", multiple: true },
 	why: { type: "string" },
 	undo: { type: "string" },
+	"rests-above": { type: "string" },
 } as const;
 
 type Values = {
@@ -60,6 +61,17 @@ const kindOf = (text: string | undefined): Kind => {
 	throw new UsageError(`--kind is one of ${KINDS.join(", ")}`);
 };
 
+/** What `--rests-above` says; nothing when it is left out, which counts as yes for a product
+    choice (night-choices.ts). */
+const restsIn = (
+	text: string | undefined,
+): { readonly rests_above?: boolean } => {
+	if (text === undefined) return {};
+	if (text !== "yes" && text !== "no")
+		throw new UsageError(`--rests-above is yes or no, not ${text}`);
+	return { rests_above: text === "yes" };
+};
+
 /** Keeps the choice that `values` tell, made in `cwd`; its number and its slice. */
 export const tookChoice = (
 	common: string,
@@ -87,6 +99,7 @@ export const tookChoice = (
 		instead: instead.map((one) => checked("instead", one)),
 		why: checked("why", values.why),
 		undo: checked("undo", values.undo),
+		...restsIn(values["rests-above"]),
 		branch: read.repo.facts.branch,
 		commit: head.ok ? head.stdout.trim() : null,
 	});

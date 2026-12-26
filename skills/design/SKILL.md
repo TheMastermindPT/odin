@@ -43,6 +43,7 @@ Read and apply `${CLAUDE_PLUGIN_ROOT}/skills/_shared/dimension-sweep-and-checkpo
 
 - Record settled constraints with evidence; retain inherited user decisions without asking again.
 - Ask grounded questions about material ambiguities that affect the next slice. Record the answer and its consequences in Developer Context and Decisions.
+- Before the intent review, go through the results a user gets that the next contract leaves open. What the intent, an approved contract or the behavior of today answers is no question: write that answer into the contract. By day ask for the rest. In a session told the rules of the night, take the recommended option where those rules allow it, first what is small and can be undone, write it into the contract, and record each one with `odin night took ... --rests-above <yes|no>`. When the text changes after a review, have it read again.
 - Put distant questions in Deferred Work with their decision trigger. They need not be settled to review today's intent.
 - Confirm the architectural approach, exclusions, public seam, and next behavior with the user before stabilizing the brief.
 - When research leaves an irreversible or cross-cutting choice open (one with no cheap way back, or one that more than one slice depends on), point the user to `explore` and its solutions document before settling it here; design does not invent that comparison under time pressure. Record the answer in Developer Context.
