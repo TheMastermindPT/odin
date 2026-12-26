@@ -4,7 +4,7 @@
 // open for them; a program that broke is tried again, not for ever; and by day nothing is
 // different. The real `claude` is never called.
 
-import { readdirSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { result, tool } from "./helpers/fake-claude.mjs";
 import {
@@ -317,6 +317,32 @@ describe("a feature that waits for the developer at night", () => {
 			});
 			expect(stop.data.stopped).toBe("question");
 			expect(stop.said.join("\n")).toMatch(/goes on with .*other/);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"a Claude window is open in its worktree",
+			({ other }) =>
+				JSON.stringify([
+					{ sessionId: "x", pid: process.pid, cwd: other, name: "work" },
+				]),
+			/other is left alone: a Claude session is open there/,
+		],
+		[
+			"Claude Code does not say which sessions are open",
+			() => "no such command",
+			/other is left alone: .*does not say/,
+		],
+	])(
+		"but not when %s",
+		(_, agents, told) => {
+			const w = twoFeatures({ isBegun: true });
+			writeFileSync(`${w.root}/bin/agents.txt`, agents(w));
+			const stop = run(w, [], { during: turn(w, w.first, asks(aside)) });
+			expect(w.claude.calls()).toHaveLength(w.first);
+			expect(stop.said.filter((line) => told.test(line))).toHaveLength(1);
 		},
 		TIMEOUT,
 	);

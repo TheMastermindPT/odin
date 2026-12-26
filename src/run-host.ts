@@ -13,7 +13,7 @@
 //                               to start inside a session of its own;
 //   ODIN_RUN_NIGHT=1            the turn began in the night (night-own.ts); empty by day.
 //
-// Importable: Host, openSessions, Turn, Stream, Event, isRunning.
+// Importable: Host, sessionsAt, openSessions, Turn, Stream, Event, isRunning.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -157,7 +157,7 @@ type HostAt = {
 };
 
 /** The rows of `claude agents --json`; null when it does not say. */
-const sessionsAt = ({
+export const sessionsAt = ({
 	cwd,
 	env,
 }: Pick<HostAt, "cwd" | "env">): readonly unknown[] | null => {

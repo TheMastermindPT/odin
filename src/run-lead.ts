@@ -5,7 +5,9 @@
 // session has too (messages go by name), there is no lead to ask, and the question goes
 // to the developer.
 //
-// Importable: leadOf, Lead.
+// The same list says whether a worktree is somebody's now (whyTaken, for run-other.ts).
+//
+// Importable: leadOf, whyTaken, Lead.
 
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { isPidAlive, pidOf, startOf } from "./process-alive.ts";
@@ -78,6 +80,25 @@ const isIn =
 		const { status, stdout } = readGit(cwd, args);
 		return status === 0 && realPosix(stdout.trim()) === realPosix(commonDir);
 	};
+
+/** Why a run that the developer did not start in the worktree at `root` (a real path) leaves
+    it alone: one of `sessions` other than those of `odin run` is open there, or that
+    cannot be told. Null when nobody is. */
+export const whyTaken = (
+	sessions: readonly unknown[] | null,
+	root: string,
+): string | null => {
+	const running = sessions
+		?.flatMap(rowOf)
+		.filter(({ name }) => !OWN.test(name));
+	if (running === undefined || running.some(({ cwd }) => cwd === ""))
+		return "claude agents does not say which sessions are open there";
+	const isThere = ({ cwd }: Row): boolean => {
+		const top = readGit(cwd, ["rev-parse", "--show-toplevel"]);
+		return top.ok && realPosix(top.stdout.trim()) === root;
+	};
+	return running.some(isThere) ? "a Claude session is open there" : null;
+};
 
 /** The tech lead among `sessions` (the rows of `claude agents --json`, or null when it did
     not say) for the repository with `commonDir`. `startOfPid` is a seam for tests. */
