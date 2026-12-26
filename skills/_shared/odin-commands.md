@@ -175,7 +175,7 @@ is reported, never dropped. Name a new draft in the closing message.
 
 ## Slice Acceptance
 
-`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and writes nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
+`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command in `run`, or in `settled_by` the place, from 0, of the one whose command makes it too), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and writes nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
 
 ## Proof Record
 
@@ -257,6 +257,29 @@ counts as it did; the next `odin reprove-red` of that test asks for both. A reco
 full-suite run never stands in for the second half: its record does not say which
 tests ran.
 
+## Several Tests In One Call
+
+`odin preflight` prints one `odin reprove-red` line for all the tests of one JS/TS file
+that the same run proves, and `odin next` and `odin accept` do the same for those still
+owed. Vitest, Jest and Playwright run the whole file for one test anyway, so one call
+gives each test the result it would have alone. Each test has its own entry in
+`data.tests` and in the proof record. The verdict is the worst of them, and the summary
+names the tests that are not proven (at most five): judge each test by `data.tests`. The
+others keep their proof.
+Tests with another base, runner, run folder or option are in lines of their own, and so
+is each file and each pytest test. Never join those by hand: a pytest test beside others
+can pass only by what another one left behind, in either order.
+An option (`--support`, `--env`, `--timeout`) goes on the whole line, and first, before
+`--commit`: behind `--` it goes to the test runner. A build goes into the command, which
+is what follows `--`. When the file does not load because it imports a new helper, every test of it needs that
+`--support`. Split the line only when the option must not apply to some of its tests,
+such as a test that is red only without it: give those a call of their own.
+A broken call (a timeout, a crash) proves none of its tests and records none as red or
+passed. Run the same line again, with a higher `--timeout` when the file needs it. One
+call for each test would make the same run of the file, so it helps only with a
+narrower command of your own. A long list of titles is split over several lines, so
+that Windows can start each one.
+
 ## Re-proof Links And Follow-Up Runs
 
 `odin reprove-red` refuses a `--link` folder whose package holds a tracked
@@ -314,6 +337,9 @@ step for the work on this branch, with the record that decides it
 (`data.reason`, `data.gate`). It reads files and records only and writes nothing.
 `data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
 word, in the question that asks the developer to accept.
+State `contract-invalid` comes before the approval of a feature's file: `odin approve
+record` would refuse one of its contracts, as `data.reason` says, so a session repairs it
+before anyone is asked. `odin status` and `odin board` say the same.
 Run it when you pick up work, or when you are unsure which stage comes next. The
 exit code says who acts:
 

@@ -26,6 +26,12 @@ export type ContractBehavior = {
 	readonly redAt: readonly string[];
 };
 
+type ContractProblem = {
+	readonly line: number;
+	readonly problem: string;
+	/** A sentence for the developer who accepts the work, without a line number. */
+	readonly said: string;
+};
 /** The sha256 of the contract's behavior and TDD-exempt bullets. */
 export declare const contractHash: (text: string, sliceId: string) => string;
 
@@ -35,4 +41,7 @@ export declare const parseTestContract: (
 ) => {
 	readonly behaviors: readonly ContractBehavior[];
 	readonly exempt: readonly number[];
+	/** What would pass without a test, and what may be a behavior or a note. */
+	readonly faults: readonly ContractProblem[];
+	readonly doubts: readonly ContractProblem[];
 };

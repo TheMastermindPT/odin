@@ -2,7 +2,8 @@
 // step (scope, feature, slice, contract, slice file, lane and its signals), status's
 // own approval stop over the scope's files alone (status-next.ts nextStep, in its
 // words: a reconcile is an Unsure; re-approve, approve and draft are stops; a draft
-// feature folder is slice-owed), build-owed, the base of a first slice
+// feature folder is slice-owed; a text that could not be recorded is contract-invalid, a
+// session's step, before anyone is asked), build-owed, the base of a first slice
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
 // Importable: Where, Placed, Call, NORMAL, placed, statusStop, buildOwed, noCommitPast,
@@ -24,7 +25,12 @@ import {
 } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
 import type { BriefView, FeatureView, SliceView } from "./status-artifacts.ts";
-import { approvalOwed, type Next, nextStep } from "./status-next.ts";
+import {
+	approvalOwed,
+	coveredWith,
+	type Next,
+	nextStep,
+} from "./status-next.ts";
 
 export type Where = {
 	readonly scope: "feature" | "design" | "briefs" | "none";
@@ -75,16 +81,11 @@ const inScopeOf =
 		return inside || ARTIFACT_ROOTS.has(target);
 	};
 
-/** The slice files that wait for their approval beside the intent, when that is what
-    `next` asks for: one yes covers them (run-asked.ts). A draft is not finished, so it
-    waits for more than a yes. */
-const besideIntent = (next: Next, feature: FeatureView | null): string[] => {
-	if (feature === null || next.target !== feature.intent?.file) return [];
-	return feature.slices.flatMap((slice) => {
-		const owed = approvalOwed(slice);
-		return owed === null || owed === "draft" ? [] : [`${slice.file}: ${owed}`];
-	});
-};
+/** The slice files that a yes to `next` covers beside the intent, and what they wait for. */
+const besideIntent = (next: Next, feature: FeatureView | null): string[] =>
+	coveredWith(next.target, feature).map(
+		(slice) => `${slice.file}: ${approvalOwed(slice)}`,
+	);
 
 /** The step for `next`; the evidence of an approval names every file that a yes covers,
     the one that `next` is about first. */
@@ -107,8 +108,20 @@ const statusStep = (next: Next, feature: FeatureView | null): Step => {
 	});
 };
 
-/** Status's own step for these files (nextStep), when it is an approval stop or a
-    missing slice; a reconcile is an Unsure. */
+/** A session's repair of a contract before anyone is asked to approve it. What is wrong is
+    in the reason, without line numbers, so a session that repairs nothing leaves the same
+    step wherever it wrote, and `odin run` stops there. */
+const repairStep = (next: Next): Step =>
+	step({
+		state: "contract-invalid",
+		stage: "design",
+		next: statusNext(next),
+		reason: next.reason,
+		gate: { name: "contract", state: "failed", evidence: [next.reason] },
+	});
+
+/** Status's own step for these files (nextStep), when it is an approval stop, the repair
+    before one, or a missing slice; a reconcile is an Unsure. */
 export const statusStop = (
 	r: NextReads,
 	feature: FeatureView | null,
@@ -125,6 +138,7 @@ export const statusStop = (
 	});
 	if (next.action === "reconcile")
 		throw new Unsure(next.reason, statusNext(next));
+	if (next.action === "contract-invalid") return repairStep(next);
 	return STATUS_ACTIONS.has(next.action) ? statusStep(next, feature) : null;
 };
 

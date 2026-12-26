@@ -168,7 +168,7 @@
 			"command": "reprove-red",
 			"status": "ok",
 			"verdict": "uncertain",
-			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable; cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)",
+			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable; cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun); 1 of 2 tests not proven: tests/test_y.py::test_b2_y",
 			"data": {
 				"outcome": "red (import)",
 				"commit": "<commit>",

@@ -23,6 +23,7 @@ import {
 	type ProvenanceState,
 } from "../skills/_shared/approval-match.mjs";
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import { contractRefusals } from "../skills/_shared/validate-artifact.mjs";
 import { sectionsOf } from "./markdown.ts";
 import { SLICE_FILE_NAME, shownPath } from "./packet-input.ts";
 import type { AbsPath, RepoPath, Slug } from "./packet-types.ts";
@@ -59,6 +60,10 @@ export type FileView = {
 	/** What the governing approved copy's sidecar says about where its approval came
 	    from (inspectApproval); null with no approved copy, or one that cannot be told. */
 	readonly provenance: Provenance | null;
+	/** What in its contracts an approval of now would refuse (validate-artifact.mjs
+	    contractRefusals); only for a feature's file with no approval that holds, and absent
+	    when there is nothing. */
+	readonly contract_faults?: readonly string[];
 };
 
 /** `recorded` (a human answer), `none` (recorded without one) or `legacy` (a sidecar
@@ -342,6 +347,16 @@ class Scan {
 		return { view, read };
 	}
 
+	/** A feature's file: approvable, with what in its contracts could not be approved. */
+	featureFile(abs: AbsPath): { view: FileView; read: Read } {
+		const { view, read } = this.approvable(abs);
+		if (view.approval !== "none" && view.approval !== "reopens")
+			return { view, read };
+		const found = read.ok ? contractRefusals(abs) : [];
+		const faults = found.length === 0 ? {} : { contract_faults: found };
+		return { view: { ...view, ...faults }, read };
+	}
+
 	/** A flat brief of `kind`; approvable kinds carry their approval. */
 	brief(abs: AbsPath, kind: Kind): BriefView {
 		if (APPROVABLE_KINDS.has(kind)) {
@@ -383,10 +398,10 @@ const newest = (times: readonly (number | null)[]): string | null => {
 
 const readFeature = (scan: Scan, folder: AbsPath, slug: Slug): FeatureView => {
 	const hasIntent = scan.list(folder)?.some((e) => e.name === "intent.md");
-	const intent = hasIntent ? scan.approvable(join(folder, "intent.md")) : null;
+	const intent = hasIntent ? scan.featureFile(join(folder, "intent.md")) : null;
 	const slicesDir = join(folder, "slices");
 	const slices = sliceFiles(scan.list(slicesDir) ?? []).map((file) => {
-		const { view, read } = scan.approvable(join(slicesDir, file.name));
+		const { view, read } = scan.featureFile(join(slicesDir, file.name));
 		const built = read.ok ? read.buildBranch : null;
 		const recorded = built === null ? {} : { build_branch: built };
 		return { view: { id: file.id, ...view, ...recorded }, read };
