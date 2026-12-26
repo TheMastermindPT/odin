@@ -385,7 +385,7 @@ describe("odin preflight", () => {
 	it(
 		"groups by file and by the base of the expected red, and keeps each pytest test alone",
 		() => {
-			const made = writtenWorld(temp(), []);
+			const made = writtenWorld(temp(), [[testLine("B1: a")]]);
 			put(made.dir, "README.md", "later\n");
 			const older = made.X;
 			const w = { ...made, X: commitAll(made.dir, "later") };
