@@ -1103,8 +1103,9 @@ class Run {
 		const newest = this.#log.newest();
 		if (newest !== null && newest.ended === null) {
 			const { step, asked } = newest;
-			if (asked !== null) return this.#ask(step, asked);
-			if (!this.#isPast(step))
+			if (asked !== null && !this.#shift.isToReply(newest))
+				return this.#ask(step, asked);
+			if (asked !== null || !this.#isPast(step))
 				return this.#stop(
 					"dry-run",
 					{ state: "at-work", next: step.next },
@@ -1119,11 +1120,13 @@ class Run {
 	/** What a run would do with the step `plan`, or ask before it. */
 	#dryStep(plan: Plan): CommandResult {
 		const found = this.#unfinished(plan);
-		if (found !== null && found.chosen !== "anew")
+		const chosen = found?.chosen ?? null;
+		const way = chosen ?? (found && this.#shift.wayOn(plan, found));
+		if (found !== null && way !== "anew")
 			return this.#stop(
 				"dry-run",
 				{ state: INTERRUPTED, next: plan.next },
-				wouldText(found),
+				wouldText(found, way),
 			);
 		const work =
 			found === null ? strangeWorkIn(this.#repo, this.#log, plan) : null;
@@ -1385,10 +1388,10 @@ const waysText = ({ turn, isResumable }: Unfinished): string => {
 };
 
 /** What a run would do about an interrupted session that is not to start anew. */
-const wouldText = (found: Unfinished): string => {
+const wouldText = (found: Unfinished, way: Unfinished["chosen"]): string => {
 	const { chosen, turn } = found;
-	if (chosen === "resume")
-		return `would resume the session ${turn.step.id.slice(0, 8)} of ${turn.step.label} ${turn.step.stage}, as you chose`;
+	if (way === "resume")
+		return `would resume the session ${turn.step.id.slice(0, 8)} of ${turn.step.label} ${turn.step.stage}, ${chosen === null ? "since the night is on" : "as you chose"}`;
 	return `${unfinishedText(found)}. ${waysText(found)}`;
 };
 

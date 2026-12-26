@@ -10,8 +10,15 @@
 import { readFileSync } from "node:fs";
 import { isMain } from "../skills/_shared/is-main.mjs";
 import { clockOf } from "../skills/_shared/night-times.mjs";
+import { eventCwd } from "./_guidance-seen.mjs";
 import { questionLine } from "./_night-line.mjs";
-import { deny, listed, nightOverQuestion, POLICY } from "./_night-lookup.mjs";
+import {
+	deny,
+	listed,
+	nightOverQuestion,
+	POLICY,
+	runHint,
+} from "./_night-lookup.mjs";
 
 const deniedText = (event, night) =>
 	[
@@ -23,6 +30,7 @@ const deniedText = (event, night) =>
 		"Do not decide it yourself, and do not ask it another way.",
 		"An approval, an acceptance or a waiver is only ever the developer's.",
 		"Go on with work that does not depend on it, or end the turn.",
+		runHint(eventCwd(event)),
 	].join(" ");
 
 /** The hook's answer to `event`, or null for none. */

@@ -64,6 +64,7 @@ import {
 } from "./contract.ts";
 import { gitTop } from "./git.ts";
 import { ITEM_SCHEMA, listText, nightItems } from "./night-list.ts";
+import { OUTLOOK_SCHEMA, outlookLines, outlookOf } from "./night-outlook.ts";
 import { choicesText, TOOK_OPTIONS, tookChoice } from "./night-took.ts";
 import { aroundText, NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
@@ -222,15 +223,34 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 	clearFolder(stateFile(home.common));
 	const cross = values.cross === true;
 	replaceFile(stateFile(home.common), stateText(start, end, { cross }));
-	return said(home, {
+	const { outlook, lines } = tonight(home, start);
+	const result: object = said(home, {
 		summary: stateOf(home),
 		more: [
+			...lines,
 			...(isCut ? [LONGEST] : []),
 			cross ? CROSS_ON : CROSS_OFF,
 			...introLines(introduceOnce(process.env, home.cwd)),
 			...REMINDERS,
 		],
 	});
+	const data = { ...nightView(home.common), outlook };
+	return { ...result, data } as CommandResult;
+};
+
+/** What the night will move (night-outlook.ts). The night is on by then, so what cannot be
+    told is a line, never a failure of the call. */
+const tonight = ({ cwd }: Home, start: Date) => {
+	try {
+		const outlook = outlookOf(gitTop(cwd), process.env, start);
+		return { outlook, lines: outlookLines(outlook) };
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		return {
+			outlook: [],
+			lines: [`What moves tonight cannot be told: ${why}`],
+		};
+	}
 };
 
 /** Removes `file`, or an empty folder in its place. */
@@ -415,7 +435,12 @@ export const nightCommand: Command = {
 	details: INTRO,
 	judges: false,
 	dataSchema: schema.object(
-		{ ...NIGHT_PROPERTIES, items: schema.array(ITEM_SCHEMA) },
+		{
+			...NIGHT_PROPERTIES,
+			items: schema.array(ITEM_SCHEMA),
+			/** Of `on`: what will move, and what not (night-outlook.ts). */
+			outlook: OUTLOOK_SCHEMA,
+		},
 		Object.keys(NIGHT_PROPERTIES),
 	),
 	run: (args, { cwd }): CommandResult => {

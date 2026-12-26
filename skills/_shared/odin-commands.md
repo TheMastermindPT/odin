@@ -678,7 +678,11 @@ outside the repository, or in the folder of a bare repository, still asks.
   without it the session goes on and records that review as `unavailable`. Never add
   `--cross` unless the developer asks for it: it sends code to another model.
 
-**`odin run` goes on at night.** Start it before the developer goes, or leave it running.
+**`odin run` goes on at night.** An ordinary window stops at its first question. `odin night on`
+prints a line for each worktree with a feature: goes on (how much there is), or does not and
+why, and the exact command that starts it (`--get data.outlook`). Tell the developer those
+lines, and settle with them what does not go on while they are still there. Start each run
+before the developer goes, or leave it running.
 Each session it starts is told the rules of the night, which stand in place of every line
 of a skill that says to ask the developer:
 

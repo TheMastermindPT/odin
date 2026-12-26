@@ -114,6 +114,23 @@ describe("a question while the night is on", () => {
 	);
 
 	it(
+		"names the command that goes on alone, with the worktree of the window",
+		() => {
+			const repo = repoAt();
+			git(repo, "commit", "-q", "--allow-empty", "-m", "x");
+			const linked = `${repo}-wt`;
+			git(repo, "worktree", "add", "-q", linked);
+			expect(ask(linked).permissionDecisionReason).toContain(
+				`odin run in ${linked}`,
+			);
+			expect(ask(repo).permissionDecisionReason).toContain(
+				'odin run --worktree="<path>"',
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"is stored without its secrets, and a long text is cut",
 		() => {
 			const repo = repoAt();

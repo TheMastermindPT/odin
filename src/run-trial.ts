@@ -12,7 +12,7 @@
 // In the morning the slice before it is asked first (trialIn, for run-decision.ts planAt),
 // then its contract; run-trial-end.ts does what the answer says.
 //
-// Importable: trialSlice, trialIn, hasTrial, openTrial.
+// Importable: MAX_TRIALS, trialSlice, trialIn, hasTrial, trialSpot, openTrial.
 
 import { readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -32,6 +32,9 @@ import {
 	trialsIn,
 	writeBranch,
 } from "./trial-branch.ts";
+
+/** How many slices a night builds beyond what the developer approved. */
+export const MAX_TRIALS = 1;
 
 /** The id of the one slice whose finished contract `plan` asks to approve; null for any
     other step, also when the intent waits for its approval too. */
@@ -70,20 +73,34 @@ const noBase = ({ slice, before, branch }: TrialPlace): string | null => {
 		: `${branch} is not the branch that ${before.id} was built on`;
 };
 
+type Why = { readonly why: string };
+
+/** Where the trial of the slice `id` would be opened: its place and its branch, or why it
+    cannot be. Changes nothing. */
+export const trialSpot = (
+	root: AbsPath,
+	id: string,
+): Why | { readonly place: TrialPlace; readonly branch: string } => {
+	const place = placeOf(root, id);
+	if (place === null) return { why: `odin status reads no slice ${id} here` };
+	const why = noBase(place);
+	if (why !== null) return { why };
+	const branch = `${TRIAL}${place.slug}-${id}`;
+	return isBranch(root, branch)
+		? { why: `the branch ${branch} of an earlier trial is still there` }
+		: { place, branch };
+};
+
 /** Opens the trial of the slice `id` in the worktree at `root`: its branch, or why it
     cannot be opened. */
 export const openTrial = (
 	root: AbsPath,
 	id: string,
-): { readonly branch: string } | { readonly why: string } => {
-	const place = placeOf(root, id);
-	if (place === null) return { why: `odin status reads no slice ${id} here` };
-	const why = noBase(place);
-	if (why !== null) return { why };
-	const { slug, file, branch: from } = place;
-	const branch = `${TRIAL}${slug}-${id}`;
-	if (isBranch(root, branch))
-		return { why: `the branch ${branch} of an earlier trial is still there` };
+): { readonly branch: string } | Why => {
+	const spot = trialSpot(root, id);
+	if ("why" in spot) return spot;
+	const { branch } = spot;
+	const { file, branch: from } = spot.place;
 	const run = runGit(root, ["switch", "--quiet", "--create", branch]);
 	if (!run.ok) return { why: gitProblem(run) };
 	try {

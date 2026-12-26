@@ -25,7 +25,7 @@ import {
 } from "./run-night.ts";
 import { type Said, standingWord } from "./run-said.ts";
 import type { Plan } from "./run-step.ts";
-import { hasTrial, openTrial, trialSlice } from "./run-trial.ts";
+import { hasTrial, openTrial, trialSlice, trialSpot } from "./run-trial.ts";
 import { headOf } from "./run-uncommitted.ts";
 import { type Repo, readRepo } from "./status-git.ts";
 import { placeOf } from "./trial-branch.ts";
@@ -141,7 +141,9 @@ export class NightShift {
 		const trial = hasTrial(root, id);
 		if (trial === "open") return nightPlan(root, step);
 		if (trial === "old" || step.state !== "build-owed") return null;
-		return this.#isRead(id)
+		// Where none can stand, no session goes over its contract either.
+		const isBlocked = "why" in trialSpot(root, id);
+		return isBlocked || this.#isRead(id)
 			? this.#openTrial(plan, id, step)
 			: reviewContract(root, plan);
 	}
@@ -157,13 +159,13 @@ export class NightShift {
 	    what that would be. */
 	#openTrial(plan: Plan, id: string, step: Plan): Plan | null {
 		const { repo, say, isDry } = this.#run;
-		if (isDry) return step;
 		const part = { label: `${plan.feature} ${id}`, stage: "trial" };
-		const opened = openTrial(repo.root, id);
+		const opened = (isDry ? trialSpot : openTrial)(repo.root, id);
 		if ("why" in opened) {
 			say(part, `cannot be built as a trial: ${opened.why}`);
 			return null;
 		}
+		if (isDry) return step;
 		say(part, `its contract is not approved: built on ${opened.branch}`);
 		return this.#trial(plan);
 	}
@@ -245,6 +247,7 @@ export class NightShift {
 		if (this.night === null || strange.length > 0) return null;
 		if (this.putOff(plan) !== null || isStoppedByHand(turn)) return null;
 		if (isResumable) return "resume";
+		if (this.#run.isDry) return "anew";
 		const { label, stage } = turn.step;
 		this.#record(label, {
 			what: `The session of ${label} ${stage} broke off, and its transcript is gone`,
