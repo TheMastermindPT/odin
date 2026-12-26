@@ -37,6 +37,13 @@ const world = ({ night = true } = {}) => {
 	return w;
 };
 
+/** What decides for the night in `w`, without a run. */
+const shiftOf = (w) =>
+	new NightShift({
+		...{ repo: readRepo(w.dir), log: null, named: [], isDry: false },
+		...{ now: Date.now, say: () => {} },
+	});
+
 /** The nth call says its result, and something it started goes on. */
 const leavesOne = (w, n) => [
 	atCall(w, n, () => w.claude.print(text("Tests run."), result("Done."))),
@@ -65,9 +72,7 @@ describe("something that a session started runs on after its turn", () => {
 	);
 
 	it("is told to one session twice, and then its turn counts as over", () => {
-		const repo = readRepo(world().dir);
-		const quiet = { log: null, named: [], isDry: false, say: () => {} };
-		const shift = new NightShift({ ...quiet, repo, now: Date.now });
+		const shift = shiftOf(world());
 		const told = [1, 2, 3].map(() => shift.hungText("a", "pnpm test"));
 		expect(told).toEqual([
 			expect.stringContaining("pnpm test"),
@@ -119,23 +124,37 @@ describe("an outage", () => {
 		]);
 	});
 
+	it("is tried for as long as the night lasts, and costs no try of the step", () => {
+		const step = { label: "alpha s1", state: "build-owed", key: "k" };
+		const tries = (said) => {
+			const shift = shiftOf(world());
+			return Array.from({ length: 6 }, () => {
+				shift.started({ ...step, supposed: [] });
+				const wait = shift.brokeOff(said);
+				return wait !== null && shift.hasStarts(step);
+			});
+		};
+		expect(tries("API Error: Connection error.")).toEqual(Array(6).fill(true));
+		expect(tries("API Error: 400 bad request")[5]).toBe(false);
+	});
+
 	it(
-		"does not end the night after four tries, but at its end",
+		"is tried by the run after the wait, until the night is off",
 		() => {
 			const w = world();
 			const ERROR = result("API Error: Connection error.", { is_error: true });
 			const fails = (n) =>
 				atCall(w, n, () => {
-					if (n === 6) nightOff(w.main);
+					if (n === 2) nightOff(w.main);
 					w.claude.stop({ lines: [text("I look."), ERROR] });
 				});
 			const stop = run(w, [], {
-				during: [1, 2, 3, 4, 5, 6].map(fails),
+				during: [fails(1), fails(2)],
 				wait: () => "rested",
 			});
-			expect(w.claude.calls()).toHaveLength(6);
+			expect(w.claude.calls()).toHaveLength(2);
 			expect(stop.exitCode).toBe(2);
-			expect(stop.said.join("\n")).toContain("tries again in 30 min");
+			expect(stop.said.join("\n")).toContain("tries again in 10 min");
 		},
 		TIMEOUT,
 	);
@@ -205,7 +224,7 @@ describe("a person's step that a session settles at night", () => {
 
 describe("night.stop_at_week_percent", () => {
 	const at = (w, percent, limit) => {
-		const night = limit === null ? {} : { stop_at_week_percent: limit };
+		const night = { stop_at_week_percent: limit };
 		put(w.main, ".odin/config.json", JSON.stringify({ version: 1, night }));
 		const now = Date.now();
 		const week = { percent, resetsAt: now + 72 * 60 * MIN };
@@ -229,14 +248,13 @@ describe("night.stop_at_week_percent", () => {
 	);
 
 	it.each([
-		["below it", { percent: 79, limit: 80 }],
-		["left out", { percent: 99, limit: null }],
-		["by day", { percent: 99, limit: 80, night: false }],
+		["below it", { percent: 79 }],
+		["by day", { percent: 99, night: false }],
 	])(
 		"%s, work starts as ever",
-		(_, { percent, limit, night }) => {
+		(_, { percent, night }) => {
 			const w = world({ night });
-			at(w, percent, limit);
+			at(w, percent, 80);
 			run(w, ["--max-steps", "1"], { during: turn(w, 1) });
 			expect(w.claude.calls()).toHaveLength(1);
 		},
