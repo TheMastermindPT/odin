@@ -93,6 +93,25 @@ it(
 );
 
 it(
+	"a commit that touches no file of the slice is not taken for it: it is told, and the change is made",
+	() => {
+		const w = evening();
+		pick(w, run(w), NO, `${NO}: the sum must round down`);
+		const D = commit(w.dir, "docs/notes.md", "notes\n", "docs: notes");
+		s1Proven(w, D);
+		const { asked } = run(w).data;
+		expect(asked).toMatch(
+			/This commit came since you said .* none of the slice's files: [0-9a-f]+ docs: notes\. Is it the change you asked for\?/,
+		);
+		nightOn(w.main);
+		run(w, ["--max-steps", "1"], { during: turn(w, 1) });
+		expect(prompts(w)).toEqual([`/odin:implement ${w.main}/${S1}`]);
+		expect(w.claude.calls()[0].system).toContain("the sum must round down");
+	},
+	TIMEOUT,
+);
+
+it(
 	"it is over once they accept the slice",
 	() => {
 		const w = evening();

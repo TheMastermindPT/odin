@@ -15,7 +15,7 @@
 // With it stands what they saw (`seen`), so that a change they made themselves since is not
 // made once more.
 //
-// Importable: keepSaid, standingWord, isChangedSince, changeText, wordsIn, Said.
+// Importable: keepSaid, standingWord, isChangedSince, besideNote, changeText, wordsIn, Said.
 
 import { existsSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
@@ -28,6 +28,7 @@ import { reviewedText } from "./review-log.ts";
 import { tipOf } from "./run-asked.ts";
 import type { Newest, RunLog } from "./run-log.ts";
 import { readJson, writeJson } from "./run-overlap-file.ts";
+import { changedBeside } from "./slice-files.ts";
 import {
 	approvalOf,
 	type FeatureView,
@@ -68,7 +69,7 @@ const seenAt = (root: AbsPath, file: AbsPath): Seen => ({
 });
 
 /** Whether the thing they said `said` to changed since: its contract, or for the result of
-    a slice its branch too. Then the change they asked for may be made already, by the
+    a slice its branch too, with a file of the slice. Then the change they asked for may be made already, by the
     developer in a window of their own, and they are to look again. */
 export const isChangedSince = (
 	root: AbsPath,
@@ -76,10 +77,52 @@ export const isChangedSince = (
 ): boolean =>
 	seen
 		.filter(({ file }) => existsSync(file))
-		.some(({ file, text, tip }) => {
-			const now = seenAt(root, file);
-			return now.text !== text || (asks !== "approve" && now.tip !== tip);
+		.some((then) => {
+			const now = seenAt(root, then.file);
+			if (now.text !== then.text) return true;
+			if (asks === "approve" || now.tip === then.tip) return false;
+			return besideIn(root, then, now) === null;
 		});
+
+/** The commits since they said it that touch none of the slice's files (slice-files.ts);
+    null when there is none such, or another one too. */
+const besideIn = (
+	root: AbsPath,
+	{ file, tip: from }: Seen,
+	{ tip: to }: Seen,
+): readonly string[] | null =>
+	from === null || to === null || from === to
+		? null
+		: changedBeside(root, file, { from, to });
+
+/** Tells a no to the result of the slice in `file`. */
+const isNoTo =
+	(file: AbsPath) =>
+	({ kind, asks, files }: Said): boolean =>
+		kind === "no" && asks === "accept" && files.includes(file);
+
+/** What the question about the result of the slice in `file` tells of commits that came
+    after a no and touch none of the slice's files: they are not taken for the change that
+    was asked for. `folder` is that of the run's log. */
+export const besideNote = (
+	{ folder, root }: { readonly folder: AbsPath; readonly root: AbsPath },
+	file: AbsPath,
+): string | null => {
+	const said = Object.values(keptIn(folder)).find(isNoTo(file));
+	const then = said?.seen?.find((one) => one.file === file);
+	if (said === undefined || then === undefined) return null;
+	const now = seenAt(root, file);
+	const made = now.text === then.text ? besideIn(root, then, now) : null;
+	return made === null ? null : besideText(said, made);
+};
+
+const besideText = ({ picked }: Said, made: readonly string[]): string => {
+	const [these, touch, are] =
+		made.length === 1
+			? ["This commit", "touches", "Is it"]
+			: ["These commits", "touch", "Are they"];
+	return `${these} came since you said "${picked}" and ${touch} none of the slice's files: ${made.join("; ")}. ${are} the change you asked for?`;
+};
 
 const SAID_FILE = "said.json";
 

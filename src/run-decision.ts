@@ -78,11 +78,17 @@ import {
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
-import type { RunLog } from "./run-log.ts";
+import { RunLog } from "./run-log.ts";
 import { reviewContract } from "./run-night.ts";
 import { dropIdPanels, isOwnPanel } from "./run-panels.ts";
 import { gitDirOf } from "./run-place.ts";
-import { changeText, keepSaid, type Said, wordsIn } from "./run-said.ts";
+import {
+	besideNote,
+	changeText,
+	keepSaid,
+	type Said,
+	wordsIn,
+} from "./run-said.ts";
 import {
 	type Plan,
 	planOf,
@@ -380,11 +386,23 @@ const dueDecision = (root: AbsPath, plan: Plan): Decision | null =>
 	choiceDecision(root, plan) ?? decisionOf(root, plan);
 
 /** `question` between what the slice does and what the developer must see before a yes. */
-const withTold = (question: string, { lead, decisionNotes }: Plan): string => {
+const withTold = (
+	question: string,
+	{ lead, decisionNotes }: Pick<Plan, "lead" | "decisionNotes">,
+): string => {
 	// What follows the question is a sentence of its own.
 	const isOpen = decisionNotes.length > 0 && !/[.?!]$/.test(question);
 	const parts = [lead ?? "", `${question}${isOpen ? "." : ""}`];
 	return [...parts, ...decisionNotes].filter((part) => part !== "").join(" ");
+};
+
+/** What the developer is told of commits beside the change that they asked for in the slice
+    `file` (run-said.ts); empty for nothing. */
+const besideIn = (root: AbsPath, file: string | null): readonly string[] => {
+	if (file === null) return [];
+	const { root: folder } = new RunLog(readRepo(root));
+	const note = besideNote({ folder, root }, file);
+	return note === null ? [] : [note];
 };
 
 /** The decision that `plan` asks for in the worktree at `root`, or null for none. */
@@ -398,9 +416,10 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const own = { feature, file: fileOf(root, file), asks };
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
 	// Also where a yes proves nothing, as before the pull request: no question comes later.
-	const notes = plan.decisionNotes;
+	const beside = asks === "accept" ? besideIn(root, own.file) : [];
+	const notes = [...plan.decisionNotes, ...beside];
 	const question = `${questionOf(plan, decision, choices)}${coversText(scope)}`;
-	const text = withTold(question, plan);
+	const text = withTold(question, { lead: plan.lead, decisionNotes: notes });
 	return {
 		label,
 		state,
