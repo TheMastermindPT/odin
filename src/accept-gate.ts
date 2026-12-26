@@ -104,9 +104,10 @@ export const missingAt = (
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
 	const gate = new SliceGate(r, feature);
+	const isAgain = (feature.slices[index]?.acceptance?.commit ?? null) !== null;
 	const owed = gate
 		.judged(index, place.commit)
-		.flatMap((built) => missingOf(r.sliceLook, built));
+		.flatMap((built) => missingOf(r.sliceLook, built, isAgain));
 	const suite = missingSuite(gate, place.commit);
 	const kept = gate.keptGap(index, place.commit);
 	const told =

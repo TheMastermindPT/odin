@@ -149,7 +149,9 @@ with the accepted combined commit.
 The proofs are what `odin next` asks of a built slice: a passing preflight at that
 commit, and every red and pin the preflight lists, proven. `data.owed` names each missing
 one with the command that makes it (`run`), or with the place in the list, from 0, of the
-one whose command makes it too (`settled_by`); making it is the agent's work. Run the call with
+one whose command makes it too (`settled_by`); making it is the agent's work. For a new
+slice with no preflight yet it names that alone, and the proofs once it ran; for one
+accepted before, all of them at once. Run the call with
 `--check` before asking the developer (put every sentence of its `data.decision_notes` in
 the question, such as the rows of a table that were red; `odin-commands.md`, **Next Step**,
 says what to do when they do not fit): it answers `ready` or the same refusal, and writes
