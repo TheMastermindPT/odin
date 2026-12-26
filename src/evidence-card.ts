@@ -8,8 +8,8 @@
 //   line 1    `<icon> <n> gates <state> · <n> <state>... · <door> door · <f> files in
 //             <a> areas`, each state present counted once.
 //   body      a compact table, one row per gate, then a line for each slice accepted
-//             without a proof (accepted-gaps.ts; its reason is the one text the acceptance
-//             record keeps, and it changes no gate), then a collapsed `<details>` with the
+//             without a proof, with the names of those proofs (accepted-gaps.ts; it changes
+//             no gate), then a collapsed `<details>` with the
 //             range, the per-slice proofs, the danger paths and the blast radius.
 //   footer    the credit line, last, with no newline after it.
 

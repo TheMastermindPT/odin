@@ -20,7 +20,7 @@
 
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { acceptedGaps, acceptedLine } from "./accepted-gaps.ts";
+import { acceptedGaps, cardLine } from "./accepted-gaps.ts";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
@@ -194,7 +194,7 @@ const acceptedIn = ({ root }: Range, slug: string | null) => {
 		slug === null && currentBy === "branch"
 			? current
 			: all.find((feature) => feature.slug === slug);
-	return acceptedGaps({ root, home: read.home }, found);
+	return acceptedGaps(read, found);
 };
 
 /** The card and its diagnostics for one parsed call. */
@@ -230,7 +230,7 @@ const evidence = (range: Range, options: Options) => {
 		feature,
 		gates,
 		slices: pre.proofs,
-		accepted: gaps.map(acceptedLine),
+		accepted: gaps.map(cardLine),
 		danger,
 		blast,
 	});

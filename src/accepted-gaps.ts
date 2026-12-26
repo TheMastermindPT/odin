@@ -1,41 +1,42 @@
 // accepted-gaps.ts: the proofs that an accepted slice stands without, for `odin status`,
-// `odin next` once the slices are done and the Evidence Card: how many, which and why.
+// `odin next` once the slices are done and the Evidence Card: how many and which.
 //   - The acceptance record says it itself (`unproven`: the proofs and the reason) when the
 //     developer accepted them as missing.
 //   - A record without that says nothing, as those from before `odin accept` asked for the
-//     proofs. Then the proof record is looked at: a behaviour that owes a red or a pin and
-//     has none proven, at the accepted commit or any other, is named with the state of its
-//     newest run there, or `no run`.
-// Nothing is guessed: a contract with no line at all in the proof record, and a behaviour
-// whose Test line names a whole file, tell nothing. It is told and never asked again: the
-// developer accepted the slice. So the lines are read here and not through proof-read.ts,
-// which adds what it finds to the developer's next question.
+//     proofs. Then the gate of `odin accept` (next-state.ts missingOf) judges the slice's
+//     own contracts at the accepted commit again, so the two never disagree. Its fix rounds
+//     are not asked for: the reviews tell of those.
+// A contract with no line at all in the proof record is from before there was one, and tells
+// nothing. It is told and never asked again: the developer accepted the slice. So the
+// record is read apart from the caller's own reads, whose notes and questions stay as they
+// are. The reason and what a run said are written text, which the card, being public, leaves
+// out: it has the names of the proofs alone.
 //
-// Importable: unprovenText, acceptedGaps, acceptedLine.
+// Importable: unprovenText, acceptedGaps, acceptedLine, cardLine.
 
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { Unproven } from "../skills/_shared/acceptance.mjs";
 import {
 	type ContractBehavior,
-	contractSections,
+	type ContractTest,
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
-import { fixRoundsIn } from "./acceptance-fixes.ts";
-import type { AbsPath } from "./packet-types.ts";
-import {
-	PROVEN,
-	type ProofRecord,
-	readShards,
-	testState,
-} from "./proof-show.ts";
-import type { FeatureView, SliceView } from "./status-artifacts.ts";
+import { isSettled } from "./acceptance-state.ts";
+import { readNext } from "./next-read.ts";
+import { type Built, type Missing, missingOf } from "./next-state.ts";
+import { isWrittenAs } from "./proof-log.ts";
+import type { Run } from "./proof-read.ts";
+import { SliceGate } from "./slice-gate.ts";
+import { PASSED } from "./slice-passed.ts";
+import type { FeatureView } from "./status-artifacts.ts";
+import type { StatusRead } from "./status-read.ts";
 
-/** A slice and what it was accepted without, in words. */
-type Gap = { readonly id: string; readonly text: string };
-
-/** The repository, and the home of its `.odin/`. */
-type Place = { readonly root: AbsPath; readonly home: AbsPath };
+/** A slice, the proofs it was accepted without, and the whole of it in words. */
+type Gap = {
+	readonly id: string;
+	readonly proofs: readonly string[];
+	readonly text: string;
+};
 
 const counted = (n: number): string => `${n} proof${n === 1 ? "" : "s"}`;
 
@@ -43,115 +44,112 @@ const counted = (n: number): string => `${n} proof${n === 1 ? "" : "s"}`;
 export const unprovenText = ({ proofs, reason }: Unproven): string =>
 	`without proof of ${proofs.join(", ")}: ${reason} (${counted(proofs.length)})`;
 
-/** The states of the runs of a behaviour's tests in `lines`, the newest last. */
-const statesOf = (
-	lines: readonly ProofRecord[],
-	{ id, tests }: ContractBehavior,
-) => {
-	const titled = new Set(tests.map(({ path, title }) => `${path}::${title}`));
-	return lines.flatMap((line) =>
-		line.tests
-			.filter((test) => test.behaviour === id || titled.has(test.id))
-			.map((test) => ({
-				commit: line.commit,
-				state: testState(line, test).text,
-			})),
-	);
+/** `parse-v1 B1: no red at abc1234`, and that a test renamed since reads the same. */
+const saidOf = ({ what }: Missing): string =>
+	/: no (?:red|pin) at [0-9a-f]+$/.test(what)
+		? `${what} (no run on record names it under this name)`
+		: what;
+
+/** The proofs of the own contracts of slice `i`, accepted at `commit`, that the gate
+    misses. */
+const missingAt = (gate: SliceGate, i: number, commit: string): Missing[] => {
+	const { r, feature } = gate;
+	return gate
+		.judged(i, commit)
+		.filter(({ isFix }) => isFix !== true)
+		.filter((built) => {
+			const { abs, contract } = built;
+			const name = { feature: feature.slug, contract, abs };
+			return (
+				r.preflightsOf(name).length > 0 || r.sliceLook.rows(built).length > 0
+			);
+		})
+		.filter((built) => !isPlainlyProven(gate, built))
+		.flatMap((built) => missingOf(r.sliceLook, built));
 };
 
-/** `<behaviour> (<kind>: <state>)` for a behaviour whose proof is not on record, else
-    nothing. */
-const missingIn = (
-	lines: readonly ProofRecord[],
-	commit: string,
-	one: ContractBehavior,
-): string[] => {
-	if (one.pin && !one.refactorPin) return [];
-	const own = statesOf(lines, one);
-	if (own.some(({ state }) => state === PROVEN.text)) return [];
-	const isWhole = one.tests.some(({ title }) => title === undefined);
-	if (own.length === 0 && isWhole) return [];
-	const here = own.findLast((run) => run.commit === commit);
-	const kind = one.refactorPin ? "pin" : "red";
-	return [`${one.id} (${kind}: ${here ? shortState(here.state) : "no run"})`];
+/** Whether the record itself shows every proof of `built`: a preflight that passed and left
+    nothing open, no run that failed, and a proven run of each test that a Test line names,
+    or of each behaviour that has none. Then the gate, which plans the slice's proofs anew
+    and takes seconds, is not asked; in any doubt it is, so no proven slice is ever called
+    unproven. A second test of the same name that never ran is not seen this way. */
+const isPlainlyProven = ({ r }: SliceGate, built: Built): boolean => {
+	const line = r.sliceLook.preflight(built);
+	const isWhole = PASSED.has(line?.verdict ?? "") && line?.unread?.length === 0;
+	const runs = r.sliceLook.runs(built);
+	if (!isWhole || runs.some(({ state }) => state !== "proven")) return false;
+	return parseTestContract(readFileSync(built.abs, "utf-8"), built.contract)
+		.behaviors.filter(({ pin, refactorPin }) => !pin || refactorPin)
+		.every((one) => hasRuns(runs, one));
 };
 
-/** The state without a longer why, which may hold a path of this computer: the card is
-    public. */
-const shortState = (state: string): string =>
-	/^[\w-]+(?: \([\w-]+\))?/.exec(state)?.[0] ?? state;
-
-/** The proofs of the slice's own contracts, its fix rounds aside, that are not on record
-    in `lines`, oldest first. */
-const notOnRecord = (
-	text: string,
-	commit: string,
-	lines: readonly ProofRecord[],
-): string[] => {
-	const rounds = new Set(fixRoundsIn(text).map(({ id }) => id));
-	return contractSections(text)
-		.filter(({ id }) => !rounds.has(id))
-		.flatMap(({ id }) => {
-			const own = lines.filter(({ slice }) => slice === id);
-			if (own.length === 0) return [];
-			return parseTestContract(text, id)
-				.behaviors.flatMap((one) => missingIn(own, commit, one))
-				.map((name) => `${id} ${name}`);
-		});
+/** Whether `runs` hold one of each test of the behaviour. */
+const hasRuns = (
+	runs: readonly Run[],
+	{ id, tests, refactorPin }: ContractBehavior,
+): boolean => {
+	const kind = refactorPin ? "pin" : "red";
+	const own = runs.filter((run) => run.kind === kind);
+	if (tests.length === 0) return own.some((run) => run.behaviour === id);
+	// The gate asks for the file as the contract writes it.
+	const isRunOf = (test: ContractTest, run: Run): boolean =>
+		run.test.startsWith(`${test.path}::`) && isWrittenAs(run.test, test);
+	return tests.every((test) => own.some((run) => isRunOf(test, run)));
 };
 
-/** The proof lines of a feature, oldest first, and what of the record cannot be read. */
-const linesOf = (root: AbsPath, feature: string) => {
-	const { problems, lost, shards } = readShards(root);
-	const lines = shards
-		.flatMap((shard) => shard.lines)
-		.filter((line) => line.feature === feature)
-		.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-	const torn = shards.flatMap(({ badLines }) => badLines);
-	return { lines, bad: [...problems, ...[...lost, ...torn].map((b) => b.why)] };
-};
-
-const gapOf = (
-	{ root, home }: Place,
-	{ slug }: FeatureView,
-	{ file, acceptance }: SliceView,
-): string | null => {
+const gapOf = (gate: () => SliceGate, feature: FeatureView, i: number) => {
+	const { acceptance } = feature.slices[i] ?? {};
 	if (acceptance === undefined) return null;
-	if ("unproven" in acceptance && acceptance.unproven !== undefined)
-		return unprovenText(acceptance.unproven);
-	if (acceptance.state !== "accepted") return null;
-	const { commit } = acceptance;
-	const { lines, bad } = linesOf(root, slug);
-	const text = readFileSync(join(home, file), "utf-8");
-	const missing = notOnRecord(text, commit, lines);
+	if ("unproven" in acceptance && acceptance.unproven !== undefined) {
+		const { unproven } = acceptance;
+		return { proofs: unproven.proofs, text: unprovenText(unproven) };
+	}
+	// Of a settled one the history that the gate reads may be gone.
+	if (acceptance.state !== "accepted" || isSettled(acceptance)) return null;
+	const missing = missingAt(gate(), i, acceptance.commit);
 	if (missing.length === 0) return null;
-	// What cannot be read may be the proof.
-	if (bad[0] !== undefined) throw new Error(bad[0]);
-	return `with ${counted(missing.length)} not on record: ${missing.join(", ")}`;
+	return {
+		proofs: missing.map(({ name }) => name),
+		text: `with ${counted(missing.length)} not on record: ${missing.map(saidOf).join("; ")}`,
+	};
 };
 
-/** What each accepted slice of `feature` stands without (see the header), and in `untold`
-    why that cannot be told of one: it stops no step and no report. */
+/** What each accepted slice of `feature`, as `read` shows it, stands without (see the
+    header), and in `untold` why that cannot be told of one: it stops no step and no
+    report. */
 export const acceptedGaps = (
-	place: Place,
+	read: StatusRead,
 	feature: FeatureView | null | undefined,
 ): { readonly gaps: readonly Gap[]; readonly untold: readonly string[] } => {
 	const gaps: Gap[] = [];
 	const untold: string[] = [];
-	for (const slice of feature?.slices ?? []) {
+	if (!feature) return { gaps, untold };
+	const { root } = read.repo;
+	let known: SliceGate | undefined;
+	// Read once, and only when a slice needs it.
+	const gate = (): SliceGate => {
+		known ??= new SliceGate(readNext(root, root, read), feature);
+		return known;
+	};
+	for (const [i, { id }] of feature.slices.entries()) {
 		try {
-			const text = gapOf(place, feature as FeatureView, slice);
-			if (text !== null) gaps.push({ id: slice.id, text });
+			const gap = gapOf(gate, feature, i);
+			if (gap !== null) gaps.push({ id, ...gap });
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);
 			untold.push(
-				`cannot tell which proofs the accepted slice ${slice.id} stands without: ${why}`,
+				`cannot tell which proofs the accepted slice ${id} stands without: ${why}`,
 			);
 		}
 	}
 	return { gaps, untold };
 };
 
-/** A gap as `odin next` and the Evidence Card show it. */
+/** A gap as `odin next` shows it. */
 export const acceptedLine = ({ id, text }: Gap): string =>
 	`accepted: ${id} ${text}`;
+
+/** A gap as the public card shows it. A name is code there, so that nothing in it is
+    markup or a mention. */
+export const cardLine = ({ id, proofs }: Gap): string =>
+	`accepted: ${id} without ${counted(proofs.length)}: ${proofs.map((name) => `\`${name.replaceAll("`", "'")}\``).join(", ")}`;

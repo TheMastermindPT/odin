@@ -370,6 +370,12 @@ const isWritten =
 		title !== null &&
 		(test.title === title || test.title === title.split("::").at(-1));
 
+/** The same for the `--test` id `id`. */
+export const isWrittenAs = (
+	id: string,
+	test: { readonly path: string; readonly title?: string },
+): boolean => isWritten(testIdOf(id))(test);
+
 /** The ids among `ids` no Test line of the run's contract names; all of them when its
     slice or contract cannot be told. */
 export const unwrittenTests = (

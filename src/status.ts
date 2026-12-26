@@ -61,8 +61,7 @@ const plain = (cwd: string): CommandResult => {
 	const next = statusNext(parts.next);
 	const night = nightView(read.repo.commonDir);
 	const atNight = nightLines(night);
-	const place = { root: read.repo.root, home: read.home };
-	const { gaps, untold } = acceptedGaps(place, read.picked.current);
+	const { gaps, untold } = acceptedGaps(read, read.picked.current);
 	const byId = new Map(gaps.map(({ id, text }) => [id, text]));
 	const card = cardLines(parts, guidance, decided, byId);
 	return {

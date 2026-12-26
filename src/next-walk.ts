@@ -557,6 +557,13 @@ class FeatureWalk {
 		);
 	}
 
+	/** Says what the accepted slices stand without (accepted-gaps.ts). */
+	tellGaps(): void {
+		const { gaps, untold } = acceptedGaps(this.r.read, this.feature);
+		for (const line of [...gaps.map(acceptedLine), ...untold])
+			this.r.notes.add(line);
+	}
+
 	ending(left: Left): Placed {
 		const again = this.againTogether();
 		if (again !== null) return again;
@@ -571,6 +578,7 @@ class FeatureWalk {
 		);
 		if (missing.length > 0)
 			return { where, step: slicesApart(this.r.branch, missing) };
+		this.tellGaps();
 		const intent =
 			this.feature.intent?.file ?? `${this.feature.path}/intent.md`;
 		const end: Ending = {
@@ -595,9 +603,6 @@ class FeatureWalk {
 		const step = postBuild(this.r.chainLook, end);
 		const { doc, head } = end;
 		tellMutation(this.r, { doc, base: this.wholeBase(range), head }, step);
-		const { gaps, untold } = acceptedGaps(this.r, this.feature);
-		for (const line of [...gaps.map(acceptedLine), ...untold])
-			this.r.notes.add(line);
 		return { step, where };
 	}
 

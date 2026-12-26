@@ -1,13 +1,14 @@
 // tests/odin-accepted-gaps.test.mjs: the proofs an accepted slice stands without are said by
 // `odin status`, by `odin next` once the slices are done and by the Evidence Card
-// (src/accepted-gaps.ts): how many, which and why, from the acceptance record or else the
-// proof record. It is told, never asked, and nothing is said where neither record can tell.
+// (src/accepted-gaps.ts): how many and which, from the acceptance record or else by the
+// judgement of `odin accept` on the proof record. It is told, never asked, nothing is said
+// of a contract with no line in the proof record, and the public card holds no written text.
 
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
+import { readShards } from "../src/proof-show.ts";
 import {
+	approved,
 	commit,
 	next,
 	odin,
@@ -16,24 +17,27 @@ import {
 	redAt,
 	review,
 	S1,
+	S2,
 	short,
+	sliceText,
 	world,
 	writtenWorld,
 } from "./helpers/next-fixtures.mjs";
-import { commonDirOf, temps } from "./helpers/status.mjs";
+import { temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
+
+vi.mock("../src/proof-show.ts", async (original) => {
+	const real = await original();
+	return { ...real, readShards: vi.fn(real.readShards) };
+});
 
 const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-accepted-gaps-");
 afterEach(clean);
 
-const WHY = "the test database is not installed";
-const UNPROVEN = { proofs: ["parse-v1 B2 (red)"], reason: WHY };
-
-/** Slice s1 accepted at `at` after `proofs(w)`, its deep-review clear. */
-const accepted = (w, at, proofs, unproven) => {
-	proofs({ ...w, on: { base: w.X } });
-	recordAcceptance(join(w.dir, S1), at, w.dir, { unproven });
+/** Slice s1 accepted at `at`, its deep-review clear. */
+const accepted = (w, at = w.Y, unproven = undefined) => {
+	recordAcceptance(`${w.dir}/${S1}`, at, w.dir, { unproven });
 	review(w.dir, "r", { branch: "feat/s1", commit: at });
 	return w;
 };
@@ -48,120 +52,221 @@ const cardOf = (dir) =>
 		...["--base", "main", "--head", "HEAD", "--feature", "alpha"],
 	]).envelope.data.markdown;
 
-/** What each of the three says of the slice; the next step and its question stay as they
-    would be without a gap. */
-const says = ({ dir }, gap) => {
-	expect(slicesLine(dir)).toContain(gap.status);
+/** What `odin next` says of the slice; the step and its question stay as without a gap. */
+const nextSays = (dir) => {
 	const { envelope, exitCode } = next(dir);
 	expect(exitCode).toBe(0);
 	expect(envelope.data.state).toBe("validate-owed");
 	expect(envelope.data.decision_notes).toEqual([]);
-	expect(envelope.diagnostics).toContain(`accepted: s1 ${gap.text}`);
-	expect(cardOf(dir)).toContain(`\naccepted: s1 ${gap.text}\n`);
+	return envelope.diagnostics.filter((line) => line.startsWith("accepted: "));
+};
+
+/** Status and next say `text` of the slice, the card only `card`. */
+const says = ({ dir }, text, card) => {
+	expect(slicesLine(dir)).toContain(` ${text}`);
+	expect(nextSays(dir)).toEqual([`accepted: s1 ${text}`]);
+	expect(cardOf(dir)).toContain(`\naccepted: s1 ${card}\n`);
 };
 
 const saysNothing = ({ dir }) => {
 	expect(slicesLine(dir)).toMatch(/accepted @ [0-9a-f]{7}$/);
-	expect(next(dir).envelope.diagnostics.join("\n")).not.toContain("accepted: ");
+	expect(nextSays(dir)).toEqual([]);
 	expect(cardOf(dir)).not.toContain("\naccepted: ");
 };
 
-describe("a slice accepted without a proof", () => {
+/** The gate of `odin accept` misses `count` proofs, and all three say as many. */
+const agrees = (w, count) => {
+	const { data } = odin(w.dir, [
+		...["accept", "--check", S1, "--commit", w.Y],
+	]).envelope;
+	expect(data.owed ?? []).toHaveLength(count);
+	if (count === 0) {
+		saysNothing(w);
+		return;
+	}
+	const proofs = `${count} proof${count === 1 ? "" : "s"}`;
+	expect(slicesLine(w.dir)).toContain(` with ${proofs} not on record: `);
+	expect(nextSays(w.dir)).toEqual([
+		expect.stringContaining(` with ${proofs} not on record: `),
+	]);
+	expect(cardOf(w.dir)).toContain(`\naccepted: s1 without ${proofs}: `);
+};
+
+describe("an acceptance record that names the gap", () => {
+	const WHY =
+		"ask @someone at db.internal.example <!-- hidden --> about sk-0123";
+
 	it(
-		"that the acceptance record names: how many, which and why",
+		"is told with its reason, but for the public card, which has the proofs alone",
 		() => {
 			const w = world(temp());
-			accepted(
+			preflightAt(w.dir, w.Y, "acceptable", { base: w.X });
+			redAt(w.dir, w.Y, "B1", { base: w.X });
+			accepted(w, w.Y, { proofs: ["parse-v1 B2 (red)"], reason: WHY });
+			says(
 				w,
-				w.Y,
-				({ dir, Y, on }) => {
-					preflightAt(dir, Y, "acceptable", on);
-					redAt(dir, Y, "B1", on);
-				},
-				UNPROVEN,
+				`without proof of parse-v1 B2 (red): ${WHY} (1 proof)`,
+				"without 1 proof: `parse-v1 B2 (red)`",
 			);
-			says(w, {
-				status: `accepted @ ${short(w.Y)} without proof of parse-v1 B2 (red): ${WHY} (1 proof)`,
-				text: `without proof of parse-v1 B2 (red): ${WHY} (1 proof)`,
-			});
+			const card = cardOf(w.dir);
+			for (const part of ["@someone", "internal", "hidden", "sk-0123"])
+				expect(card).not.toContain(part);
 		},
 		TIMEOUT,
 	);
+});
 
+describe("an acceptance record that names none", () => {
 	it(
-		"that only the proof record tells: a test never seen failing, and one with no run",
+		"a test never seen failing and one that no run names are told by the proof record",
 		() => {
 			const w = world(temp());
-			accepted(w, w.Y, ({ dir, Y, on }) => {
-				preflightAt(dir, Y, "acceptable", on);
-				redAt(dir, Y, "B1", { ...on, bucket: "passed" });
-			});
-			const text =
-				"with 2 proofs not on record: parse-v1 B1 (red: not-red (passed)), parse-v1 B2 (red: no run)";
-			says(w, { status: `accepted @ ${short(w.Y)} ${text}`, text });
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"is said of no slice whose proofs are on record, at this commit or an earlier one",
-		() => {
-			const w = world(temp());
-			const later = commit(w.dir, "docs/n.md", "n\n", "docs");
-			saysNothing(accepted(w, later, ({ dir, Y, on }) => passedAt(dir, Y, on)));
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"is not guessed for an old acceptance of which no proof was ever recorded",
-		() => {
-			const w = world(temp());
-			saysNothing(accepted(w, w.Y, () => {}));
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"a test named by a Test line counts for its behaviour, a whole file is not judged",
-		() => {
-			const w = writtenWorld(temp(), [
-				["Test: `adds up` in `tests/a.test.mjs`"],
-				["Test: `tests/b.test.mjs`"],
-			]);
-			const Y = commit(w.dir, "src/a.mjs", "a\n", "s1");
-			saysNothing(
-				accepted(w, Y, ({ dir, on }) => {
-					preflightAt(dir, Y, "acceptable", on);
-					redAt(dir, Y, "unmapped", {
-						...on,
-						test: "tests/a.test.mjs::adds up",
-					});
-				}),
+			const on = { base: w.X };
+			preflightAt(w.dir, w.Y, "acceptable", on);
+			redAt(w.dir, w.Y, "B1", { ...on, bucket: "passed" });
+			accepted(w);
+			const c7 = short(w.Y);
+			says(
+				w,
+				`with 2 proofs not on record: parse-v1 B1: red not-red (passed) at ${c7}; parse-v1 B2: no red at ${c7} (no run on record names it under this name)`,
+				"without 2 proofs: `parse-v1 B1 (red)`, `parse-v1 B2 (red)`",
 			);
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"a proof record that cannot be read is told by status, which still answers",
+		"nothing is said when no line of the proof record is of its contract",
+		() => {
+			saysNothing(accepted(world(temp())));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"what its runs leave to judge is not asked again",
 		() => {
 			const w = world(temp());
-			const torn = join(commonDirOf(w.dir), "odin", "proof", "torn.jsonl");
-			accepted(w, w.Y, ({ dir, Y, on }) => {
-				preflightAt(dir, Y, "acceptable", on);
-				redAt(dir, Y, "B1", on);
-				writeFileSync(torn, "{torn\n");
+			passedAt(w.dir, w.Y, {
+				base: w.X,
+				support_notes: ["src/helper.mjs was written over the base."],
 			});
-			const { exitCode, envelope } = odin(w.dir, ["status"]);
-			expect(exitCode).toBe(0);
-			expect(slicesLine(w.dir)).not.toContain("not on record");
-			expect(envelope.diagnostics.join("\n")).toMatch(
-				/cannot tell which proofs the accepted slice s1 stands without: /,
+			saysNothing(accepted(w));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the proof record is read once, whatever the number of slices",
+		() => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, { base: w.X });
+			accepted(w);
+			approved(
+				w.dir,
+				S2,
+				sliceText({ contracts: ["s2-v1"] }).replace("src/a.mjs", "src/b.mjs"),
+				["s2-v1"],
 			);
-			// The proof is there, whatever the torn line holds.
-			redAt(w.dir, w.Y, "B2", { base: w.X });
-			saysNothing(w);
+			const Y2 = commit(w.dir, "src/b.mjs", "b\n", "s2");
+			preflightAt(w.dir, Y2, "acceptable", { base: w.Y, slice: "s2-v1" });
+			recordAcceptance(`${w.dir}/${S2}`, Y2, w.dir);
+			readShards.mockClear();
+			expect(slicesLine(w.dir)).toMatch(/02-s2 .* with 2 proofs not on record/);
+			expect(readShards).toHaveBeenCalledTimes(1);
+		},
+		TIMEOUT,
+	);
+});
+
+describe("status, next and the card judge as the gate of odin accept", () => {
+	const PY = "tests/test_a.py";
+	const method = (cls, name) =>
+		`class ${cls}:\n    def ${name}(self):\n        assert True\n\n\n`;
+	/** s1 with the contract lines `written`, its tests in `source`, preflight passed; `ran`
+	    are the ids of the proven reds, in PY. */
+	const python = (written, source, ran) => {
+		const w = writtenWorld(temp(), written);
+		w.Y = commit(w.dir, PY, source, "s1");
+		preflightAt(w.dir, w.Y, "acceptable", { base: w.X });
+		for (const id of ran)
+			redAt(w.dir, w.Y, "unmapped", { base: w.X, test: `${PY}::${id}` });
+		return accepted(w);
+	};
+	const BARE = [["Test: `test_adds` in `tests/test_a.py`"]];
+	const TWO = [
+		[
+			"Test: `test_adds` in `tests/test_a.py`",
+			"Test: `test_more` in `tests/test_a.py`",
+		],
+	];
+	const ONE = method("TestSum", "test_adds");
+	const BOTH = `${ONE}def test_more():\n    assert True\n`;
+
+	it.each([
+		{
+			form: "a method named without its class",
+			of: [BARE, ONE, ["TestSum::test_adds"]],
+			count: 0,
+		},
+		{
+			form: "a method named with its class",
+			of: [
+				[["Test: `TestSum::test_adds` in `tests/test_a.py`"]],
+				ONE,
+				["TestSum::test_adds"],
+			],
+			count: 0,
+		},
+		{
+			form: "a file written another way than in its red",
+			of: [
+				[["Test: `test_adds` in `./tests/test_a.py`"]],
+				"def test_adds():\n    assert True\n",
+				["test_adds"],
+			],
+			count: 1,
+		},
+		{
+			form: "two tests of one behaviour, both proven",
+			of: [TWO, BOTH, ["TestSum::test_adds", "test_more"]],
+			count: 0,
+		},
+		{
+			form: "two tests, one proven",
+			of: [TWO, BOTH, ["TestSum::test_adds"]],
+			count: 1,
+		},
+		{
+			form: "a test renamed since its red",
+			of: [BARE, ONE, ["TestSum::test_old"]],
+			count: 1,
+		},
+	])(
+		"$form",
+		({ of, count }) => {
+			agrees(python(...of), count);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"titles that name the behaviour, proven",
+		() => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, { base: w.X });
+			agrees(accepted(w), 0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a commit that nothing judged",
+		() => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, { base: w.X });
+			w.Y = commit(w.dir, "src/a.mjs", "a\n", "more");
+			agrees(accepted(w), 1);
 		},
 		TIMEOUT,
 	);

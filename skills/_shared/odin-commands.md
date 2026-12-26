@@ -181,10 +181,11 @@ is reported, never dropped. Name a new draft in the closing message.
 `odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command in `run`, or in `settled_by` the place, from 0, of the one whose command makes it too), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and writes nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
 
 What an accepted slice stands without is said by `odin status` (in its `slices:` line), by
-`odin next` once the slices are done and by the Evidence Card (`accepted: <slice> ...`):
-`without proof of <what>: <why>` from the acceptance record, or `with <n> proofs not on
-record: <what>` when only the proof record tells, as for an old acceptance whose test was
-never seen failing. Tell it; never ask the developer about that acceptance again.
+`odin next` once the slices are done (`accepted: <slice> ...`): `without proof of <what>:
+<why>` from the acceptance record, or `with <n> proofs not on record: <what>` when the gate
+of `odin accept` misses them in the proof record, as for an old acceptance whose test was
+never seen failing. The Evidence Card has only how many and their names, never the reason,
+since it is public. Tell it; never ask the developer about that acceptance again.
 
 ## Proof Record
 
