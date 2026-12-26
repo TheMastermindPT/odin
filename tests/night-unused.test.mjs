@@ -133,7 +133,8 @@ describe.each(PEOPLE)("somebody who %s", (_who, setup) => {
 				"git status",
 				"pnpm test && echo ok",
 				"git push origin main",
-				"git push; gh pr create --fill",
+				// With a clean text: the note on any other is no part of the decision.
+				"git push; gh pr create -t t -b fine",
 				"git commit -m x",
 				"git branch -D other && git push",
 				"gh pr checkout 5",

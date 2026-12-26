@@ -4722,8 +4722,9 @@ async function pullRequestNote(input) {
 		prTextNote(() => pullRequestCalls(given.command, SHELL_MODES[tool], cwd));
 }
 
-/** Every `gh pr create|new|edit` that `command` runs itself: `{ words, dir }`, its
-    arguments and the folder it runs in, null when that is not known. */
+/** Every `gh pr create|new|edit` that `command` runs itself: `{ words, creates, dir }`,
+    its arguments, whether it opens a new pull request, and the folder it runs in, null
+    when that is not known. */
 function pullRequestCalls(command, mode, cwd) {
 	const calls = [];
 	let place =
@@ -4731,21 +4732,23 @@ function pullRequestCalls(command, mode, cwd) {
 			? { dir: cwd }
 			: { problem: "the event has no cwd" };
 	for (const segment of tokenize(resolvedCommand(command, mode), mode)) {
-		const words = pullRequestWords(segment, mode);
-		if (words) calls.push({ words, dir: place.dir ?? null });
+		const call = pullRequestCall(segment, mode);
+		if (call) calls.push({ ...call, dir: place.dir ?? null });
 		place = placeAfter(segment, mode, place);
 	}
 	return calls;
 }
 
-/** The arguments of the `gh pr create|new|edit` that `segment` runs, or null. */
-function pullRequestWords(segment, mode) {
+/** `{ words, creates }` of the `gh pr create|new|edit` that `segment` runs, or null. */
+function pullRequestCall(segment, mode) {
 	const { words } = segment;
 	const run = runPosition(segment, mode).index;
 	if (commandName(words[run]?.value ?? "") !== "gh") return null;
 	if (!PULL_REQUEST_TEXT.test(ghInvocationReason(words, run + 1) ?? ""))
 		return null;
-	return words.slice(ghPositionals(words, run + 1).second + 1);
+	const { second } = ghPositionals(words, run + 1);
+	const creates = words[second].value.toLowerCase() !== "edit";
+	return { words: words.slice(second + 1), creates };
 }
 
 async function main() {

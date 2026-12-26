@@ -116,6 +116,23 @@ describe("pr-text.mjs: the finished text of a pull request", () => {
 	);
 
 	it(
+		"finds a home folder in a path that was escaped for JSON twice, once a line",
+		() => {
+			const { dir } = newRepo();
+			const once = HOME.replaceAll("\\", "\\\\");
+			const twice = once.replaceAll("\\", "\\\\");
+			expect(check(dir, [HOME, once, twice])).toEqual(
+				found(
+					"body line 1: personal-path",
+					"body line 2: personal-path",
+					"body line 3: personal-path",
+				),
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
 		"finds a git folder that lies outside the worktree",
 		() => {
 			const dir = `${TMP}/apart${count++}`;
@@ -228,13 +245,17 @@ describe("the question before gh pr create|edit", () => {
 		return withoutHome(permissionDecisionReason);
 	};
 	const CREATE = "[odin-hook] outward action: gh pr create";
+	const NO_BODY =
+		" (the pull request body was not checked: the command gives none; answer no to look at it first)";
 
 	it(
 		"names what the check finds in the body file and the title",
 		() => {
 			const { dir, linked } = newRepo();
 			writeFileSync(`${linked}/b.md`, `one\nsee ${dir}/x\n`);
-			const said = `${CREATE} (its text holds body line 2: repository-path)`;
+			const holds = (found) =>
+				` (the pull request text holds ${found}; answer no to change it)`;
+			const said = `${CREATE}${holds("body line 2: repository-path")}`;
 			for (const command of [
 				"gh pr create --title t --body-file b.md",
 				"gh pr create --title t --body-file=b.md",
@@ -250,23 +271,41 @@ describe("the question before gh pr create|edit", () => {
 				said.replace("create", "edit"),
 			);
 			expect(ask(`gh pr create -t "${TOKEN}" -b "see ${dir}/x"`, linked)).toBe(
-				`${CREATE} (its text holds title: github-token, body line 1: repository-path)`,
+				`${CREATE}${holds("title: github-token, body line 1: repository-path")}`,
+			);
+			expect(ask("git push && gh pr create -F b.md", linked)).toBe(
+				`[odin-hook] outward action: git push${holds("body line 2: repository-path")}`,
+			);
+			expect(ask(`gh pr create --fill --title "${TOKEN}"`, linked)).toBe(
+				`${CREATE}${holds("title: github-token")}${NO_BODY}`,
 			);
 		},
 		TEST_TIMEOUT,
 	);
 
 	it(
-		"says when the text could not be checked, and nothing about a clean or absent one",
+		"says when the text could not be checked, and nothing about a clean one",
 		() => {
 			const { linked } = newRepo();
 			writeFileSync(`${linked}/ok.md`, "fine\n");
 			for (const command of [
 				"gh pr create -t t -F ok.md",
 				"gh pr create -t t -b fine",
-				"gh pr create --fill",
+				'gh pr create -t t -b ""',
 			])
 				expect(ask(command, linked), command).toBe(CREATE);
+			for (const command of ["gh pr edit 7 --title t", "gh pr edit 7 -B main"])
+				expect(ask(command, linked), command).toBe(
+					CREATE.replace("create", "edit"),
+				);
+			for (const command of [
+				"gh pr create",
+				"gh pr create --fill",
+				"gh pr create --fill --title t",
+				"gh pr create --template ok.md",
+				"gh pr create --web",
+			])
+				expect(ask(command, linked), command).toBe(`${CREATE}${NO_BODY}`);
 			for (const command of [
 				"gh pr create -F none.md",
 				"gh pr create -F -",
@@ -275,7 +314,7 @@ describe("the question before gh pr create|edit", () => {
 				'bash -c "gh pr create -F ok.md"',
 			])
 				expect(ask(command, linked), command).toContain(
-					`${CREATE} (its text was not checked: `,
+					`${CREATE} (the pull request text was not checked: `,
 				);
 		},
 		TEST_TIMEOUT,

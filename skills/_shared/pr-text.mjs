@@ -17,6 +17,11 @@
 // repository at the root of a disk has no such pattern. The gate's rule on cited file
 // names (tracked-env-file) is left out: the name of an env file is no secret.
 //
+// Known limits, read as clean: a folder written with percent-encoding or with spaces
+// escaped for Bash (`/my\ app`), by a Windows 8.3 short name, or as a network path
+// (`\\server\share`) that git does not print; a path cut by a line break. The commit
+// messages of the branch are not read: `git push` sends them as they are.
+//
 // Importable: placePattern.
 
 import { readFileSync } from "node:fs";
@@ -72,7 +77,9 @@ const rulesFor = (cwd) => {
 	return (line) => {
 		const plain = withSlashes(line);
 		const here = places.some((pattern) => pattern.test(plain));
-		return [...lineRuleIds(line, terms), ...(here ? [REPOSITORY_PATH] : [])];
+		// The plain line too: personal-path knows no path that was escaped twice.
+		const ids = [...lineRuleIds(line, terms), ...lineRuleIds(plain, terms)];
+		return [...new Set([...ids, ...(here ? [REPOSITORY_PATH] : [])])];
 	};
 };
 
