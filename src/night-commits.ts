@@ -105,22 +105,28 @@ export const nightWork = (
 		readonly chosen: readonly number[];
 	},
 ): NightWork => {
+	const isOf = ({ label }: Turn): boolean =>
+		label === feature || label.startsWith(`${feature} `);
 	const turns = allTurns(commonDir).filter(
-		({ label, since }) =>
-			since > seen && (label === feature || label.startsWith(`${feature} `)),
+		(turn) => turn.since > seen && isOf(turn),
 	);
 	if (turns.length === 0) return { hasTurns: false, unexplained: [] };
-	const isExplained = ({ stage, label, since, until }: Turn): boolean =>
-		(stage === "implement" && label !== feature) ||
-		chosen.some((at) => at >= since && at <= until);
+	const isExplained = (turn: Turn): boolean =>
+		isBuild(turn, feature) ||
+		chosen.some((at) => at >= turn.since && at <= turn.until);
 	const first = Math.min(...turns.map(({ since }) => since));
 	const made = tip === null ? [] : commitsSince(root, tip, first);
 	const unexplained = made.filter(({ at }) => {
-		// A commit's time has no parts of a second.
-		const of = turns.filter(
-			({ since, until }) => at + 999 >= since && at <= until,
-		);
-		return of.length > 0 && !of.some(isExplained);
+		const its = turns.filter((turn) => isMadeIn(turn, at));
+		return its.length > 0 && !its.some(isExplained);
 	});
 	return { hasTurns: true, unexplained: unexplained.map(({ text }) => text) };
 };
+
+/** Whether the turn worked on one slice of `feature`. */
+const isBuild = ({ stage, label }: Turn, feature: string): boolean =>
+	stage === "implement" && label !== feature;
+
+/** Whether a commit of the time `at`, which has no parts of a second, is of the turn. */
+const isMadeIn = ({ since, until }: Turn, at: number): boolean =>
+	at + 999 >= since && at <= until;

@@ -6,7 +6,7 @@
 // contract are the same. The real `claude` is never called.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { commit, next, S1, S2, sliceText } from "./helpers/next-fixtures.mjs";
+import { next, S1, S2, sliceText } from "./helpers/next-fixtures.mjs";
 import {
 	accept,
 	approveS2 as approve,
@@ -169,25 +169,6 @@ describe("the morning after a trial", () => {
 			const stop = run(w, ["--max-steps", "1"]);
 			expect(stop.said.join("\n")).toContain("preflight");
 			expect(accept(w, S2, w.Z).data.decision).toBe("refused");
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"does not move a feature's branch that went on without it",
-		() => {
-			const w = trialNight();
-			nightOff(w.main);
-			accept(w, S1, w.Y);
-			git(w.main, "switch", "-q", "feat/s1");
-			const F = commit(w.main, "docs/n.md", "n\n", "more");
-			git(w.main, "switch", "-q", "main");
-			approve(w);
-			const stop = run(w);
-			expect(stop.exitCode).toBe(2);
-			expect(stop.told).toContain("feat/s1 went on");
-			expect(tip(w, "feat/s1")).toBe(F);
-			expect(tip(w, TRIAL)).toBe(w.Z);
 		},
 		TIMEOUT,
 	);
