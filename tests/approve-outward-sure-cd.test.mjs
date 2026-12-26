@@ -4,6 +4,7 @@
 // asks for the folder the session stands in. Seam: the outward-action hook, in a main
 // checkout on the unapproved `main` with linked worktrees.
 
+import { spawnSync } from "node:child_process";
 import {
 	mkdirSync,
 	mkdtempSync,
@@ -266,6 +267,134 @@ describe("a directory change that may fail", () => {
 			else process.env.CDPATH = before;
 		}
 	});
+});
+
+/** The bash of git on Windows, where a plain `bash` may be the WSL launcher. */
+const BASH = WINDOWS
+	? join(git(main, "--exec-path"), "..", "..", "..", "bin", "bash.exe")
+	: "bash";
+const PWSH = "pwsh";
+const shells = {
+	bash: (command) => spawnSync(BASH, ["-c", command], { cwd: main }),
+	pwsh: (command) =>
+		spawnSync(PWSH, ["-NoProfile", "-Command", command], { cwd: main }),
+};
+const HAS_PWSH = !spawnSync(PWSH, ["-Version"]).error;
+const EMPTY = "git commit -q --allow-empty -m x";
+
+/** The cases whose commit, run in the real shell, does not land on `main`. */
+function notOnMain(shell, cases) {
+	const commits = () => git(main, "rev-list", "--count", "main");
+	return cases.filter((command) => {
+		const before = commits();
+		shells[shell](command);
+		return commits() === before;
+	});
+}
+
+describe("a commit that the real shell makes on main", () => {
+	it(
+		"asks in Bash",
+		() => {
+			const cases = [
+				`Cd ../wt; ${EMPTY}`,
+				`PUSHD ../wt; ${EMPTY}`,
+				`pushd -L ../wt; ${EMPTY}`,
+				`cd ../wt -L; ${EMPTY}`,
+				`cd$NOPE_X-x ../wt; ${EMPTY}`,
+				`UID=1000 && cd ../wt\n${EMPTY}`,
+				`UID=1000; cd ../wt\n${EMPTY}`,
+				`export EUID=1000 && cd ../wt\n${EMPTY}`,
+				`PPID=1 && cd ../wt\n${EMPTY}`,
+				`"A=1" && cd ../wt\n${EMPTY}`,
+				`A=1 > ../gone/x && cd ../wt; ${EMPTY}`,
+				`echo $((1/0)); cd ../wt\n${EMPTY}`,
+				`echo \${A.b}; cd ../wt\n${EMPTY}`,
+				`cd ../wt >&7; ${EMPTY}`,
+				`cd ../wt 2>&9; ${EMPTY}`,
+				`cd ../wt && true & ${EMPTY}; wait`,
+				`cd ../wt && { true; } & ${EMPTY}; wait`,
+				`git rev-parse nope && cd ../wt; ${EMPTY}`,
+			];
+			expect.soft(notOnMain("bash", cases)).toEqual([]);
+			expectAsks(cases, ASK);
+		},
+		TIMEOUT,
+	);
+
+	it.runIf(HAS_PWSH)(
+		"asks in PowerShell",
+		() => {
+			const cases = [
+				`cd ../wt & ${EMPTY}`,
+				`Set-Location ../wt & ${EMPTY}`,
+				`cd ../wt &\n${EMPTY}`,
+				`cd ../wt && Write-Output x & ${EMPTY}`,
+				`git rev-parse nope && cd ../wt; ${EMPTY}`,
+			];
+			expect.soft(notOnMain("pwsh", cases)).toEqual([]);
+			expectAsks(cases, ASK, psIn(main));
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"asks for a new branch after a background change in PowerShell",
+		() => {
+			mkdirSync(`${root}/plain`, { recursive: true });
+			expectAsks(["cd ../plain & git switch -q -c zz"], OUTWARD, psIn(main));
+		},
+		TIMEOUT,
+	);
+});
+
+describe("git commands that only read before a sure change", () => {
+	it(
+		"are silent",
+		() => {
+			expectSilent([
+				...["status --short", "log -3 --oneline", "diff", "show HEAD"].map(
+					(read) => `git ${read}; cd ${wt}; ${COMMIT}`,
+				),
+				`git rev-parse HEAD; git ls-files | head -3; cd ${wt}; ${COMMIT}`,
+				`git branch --show-current; git worktree list; cd ${wt}; ${COMMIT}`,
+				`A=$(git describe --always); cd ${wt} 2>&1; ${COMMIT}`,
+			]);
+			expectSilent(
+				[
+					`git status; cd ${wt}; ${COMMIT}`,
+					`cd ${wt} 2>$null; ${COMMIT}`,
+					`cd ${wt} > $null; ${COMMIT}`,
+					`& git status; cd ${wt}; ${COMMIT}`,
+				],
+				psIn(main),
+			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"ask for any other git command, or a git option before the subcommand",
+		() => {
+			expectAsks(
+				[
+					"fetch",
+					"stash",
+					"clean -fdx",
+					"checkout -- .",
+					"branch -d x",
+					"worktree list x",
+					"worktree prune",
+					"-C . status",
+					"-c color.ui=never status",
+				].map((other) => `git ${other}; cd ${wt}; ${COMMIT}`),
+				ASK,
+			);
+			expectAsks([`GIT status; cd ${wt}; ${COMMIT}`], ASK);
+			expectAsks([`git status && cd ${wt}; ${COMMIT}`], GATE);
+		},
+		TIMEOUT,
+	);
 });
 
 describe("where a commit really runs", () => {
