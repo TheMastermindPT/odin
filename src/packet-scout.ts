@@ -23,6 +23,10 @@
 // accepted here and changes nothing.
 
 import { splitFrontmatter } from "../skills/_shared/frontmatter.mjs";
+import {
+	type AgentModel,
+	loadOdinConfig,
+} from "../skills/_shared/odin-config.mjs";
 import { isTest } from "../skills/_shared/source-vocab.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { gitProblem, runGit } from "./git.ts";
@@ -66,6 +70,8 @@ export type ScoutData = {
 	readonly base: Rev | null;
 	readonly seam: readonly RepoPath[];
 	readonly do_not_read: readonly string[];
+	/** The model to start the scout with, as the project's config says; null: its own. */
+	readonly model: AgentModel | null;
 };
 
 /** `text` without any section a scout must never see, headings moved down. */
@@ -273,6 +279,7 @@ export const scoutPacket = (
 			base,
 			seam: sources,
 			do_not_read: [...options.doNotRead],
+			model: loadOdinConfig(root).models.mechanism_scout,
 		},
 	};
 };

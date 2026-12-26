@@ -42,7 +42,16 @@ export type OdinConfig = {
 	readonly maturity: Maturity;
 	readonly suite: SuiteConfig;
 	readonly mutation: MutationConfig;
+	readonly models: ModelsConfig;
 };
+
+/** A model Claude Code's Agent tool takes. */
+export type AgentModel = "sonnet" | "opus" | "haiku" | "fable";
+export declare const AGENT_MODELS: readonly AgentModel[];
+
+/** `.odin/config.json` "models": the model an agent is started with, by role; null for the
+    agent file's own. */
+export type ModelsConfig = { readonly mechanism_scout: AgentModel | null };
 
 /** `.odin/config.json` "mutation": the mutation test command's words, its file
     placeholders as written (mutation-words.mjs); null when not configured. */
@@ -161,6 +170,7 @@ export declare const GUIDANCE_KEYS: readonly (keyof GuidanceConfig)[];
 export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];
 export declare const SUITE_KEYS: readonly (keyof SuiteConfig)[];
 export declare const MUTATION_KEYS: readonly (keyof MutationConfig)[];
+export declare const MODELS_KEYS: readonly (keyof ModelsConfig)[];
 export declare const FACTS_KEYS: readonly (keyof FactsConfig)[];
 export declare const RUN_KEYS: readonly (keyof RunConfig)[];
 export declare const NIGHT_KEYS: readonly (keyof NightConfig)[];
