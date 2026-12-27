@@ -33,7 +33,7 @@ import { askFor, choiceStop } from "./night-notes.ts";
 import { readStatus } from "./status-read.ts";
 
 const USAGE =
-	"odin approve check <path>...|record <path> [--slice <id>]... [--build]";
+	"odin approve check <path>... [--slice <id>]... [--build] | odin approve record <path> [--slice <id>]... [--build]";
 
 const ACTIONS = ["check", "record"] as const;
 type Action = (typeof ACTIONS)[number];
