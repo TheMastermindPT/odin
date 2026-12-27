@@ -33,14 +33,15 @@
 //   `approved-<content_hash>.json` (`content_hash`, `file_sha256`, `recorded_at`,
 //   `provenance`). `recorded_at` is never earlier than 1 ms after the newest existing
 //   copy's, so two quick records never tie. `provenance` (W3c P3) is `{ asked_at,
-//   session_id, questions }` from a `<git-dir>/odin/last-answer.json`, the human answers
-//   the cycle hook kept (option labels and question hashes only) in this worktree, the main
-//   checkout and the other worktrees: the newest that is about just this artifact, at most
-//   15 min old (judgeAnswers). When there is none, when it is a no, was given through
-//   `odin run` about another text, or was not given to it yet, or when an answer near cannot
-//   be read, nothing is recorded: `approval: ask` (exit 1) with why (answer-scope.mjs), and
-//   without any answer one `question:` line, the question to ask as JSON
-//   (bound-question.mjs). `check` prints it too where it says `ask`. Only outside git, where
+//   session_id, questions }` (option labels and question hashes only) from the human answer
+//   that counts (judgeAnswers): the newest that is about just this artifact, among those to
+//   the questions that Odin wrote (said-answers.mjs), a day long, and those that `odin run`
+//   kept in a `<git-dir>/odin/last-answer.json`, 15 min. When there is none, when it is a no,
+//   was given through `odin run` about another text, or was not given to it yet, or when an
+//   answer near cannot be read, nothing is recorded: `approval: ask` (exit 1) with why
+//   (answer-scope.mjs), and one `question:` line, the question to ask as JSON
+//   (bound-question.mjs), where asking helps. `check` prints it too where it says `ask`;
+//   checkApprovals asks for several files at once. Only outside git, where
 //   no hook keeps an answer, is an approval recorded without one: `provenance: null` with
 //   `provenance_note`. Older sidecars have that too, and stay valid.
 //   inspectApproval says `provenance: recorded | none | legacy` (a sidecar from before). Prints `approval: recorded`, `content_hash:` and `copy:`
@@ -51,7 +52,7 @@
 // Whether a document still matches its approval is approval-match.mjs's answer
 // (inspectApproval); check adds the validation and the stamp to it.
 //
-// Importable: checkApproval, inspectApproval (approval-match.mjs's, read-only),
+// Importable: checkApproval, checkApprovals, printedFor, inspectApproval (approval-match.mjs's, read-only),
 // recordApproval, approvalFile (structured results; they throw on a broken call), the
 // human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
 // readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
@@ -74,7 +75,6 @@ import {
 	askedText,
 	isRequestForChanges,
 	keptNote,
-	noNote,
 	rawNote,
 	saidOf,
 } from "./answer-scope.mjs";
@@ -85,13 +85,15 @@ import {
 	inspectApproval,
 	sidecarOf,
 } from "./approval-match.mjs";
-import { approveQuestions } from "./bound-question.mjs";
+import { approveQuestion, printed } from "./bound-question.mjs";
 import { cycleShardId } from "./cycles.mjs";
 import { isMain } from "./is-main.mjs";
-import { ANSWER_WINDOW_MS, chainOf } from "./kept-answer.mjs";
+import { chainOf } from "./kept-answer.mjs";
 import { foundPath } from "./main-checkout.mjs";
 import { isNightSession } from "./night-own.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
+import { answersIn, SAID_WINDOW_MS } from "./said-answers.mjs";
+import { contractSections } from "./test-contract.mjs";
 import {
 	contractWarnings,
 	parentRootsOf,
@@ -100,7 +102,7 @@ import {
 } from "./validate-artifact.mjs";
 import { listWorktrees } from "./worktrees.mjs";
 
-export { ANSWER_WINDOW_MS, inspectApproval };
+export { inspectApproval };
 
 /** The validator's `{ errors, warnings }`, without the old hash, which a stamp is about to
     change. A relative `parent:` is looked for where the validator looks (parentRootsOf). */
@@ -117,10 +119,6 @@ const ask = ({ reason, changes = [], warnings, question = null }) => ({
 	warnings,
 	question,
 });
-
-/** The question for the approval of `artifact`, with `isBuild` for its build too. */
-const approveQuestion = (artifact, isBuild = false) =>
-	approveQuestions(artifact)[isBuild ? 1 : 0].question;
 
 const invalid = ({ errors, warnings }) => ({
 	decision: "invalid",
@@ -143,17 +141,12 @@ const questionFor = (seen) => {
 
 /** Does `artifact` keep its approval? `{ decision: "keep", copy, contentHash }`,
     `{ decision: "ask", reason, changes, question }` or `{ decision: "invalid", errors }`,
-    each with `warnings`; throws on a broken call. With `isBuild` the question asks for the
-    build too. Before an `ask` the artifact is validated as
+    each with `warnings`; throws on a broken call. The question is null here
+    (checkApprovals asks). Before an `ask` the artifact is validated as
     recordApproval does with the same `slices`, so the developer is never asked for what
     would then be refused. A relative `parent:` resolves from the folder holding
     `artifact`'s `.odin/`, falling back to `root` outside `.odin/artifacts/`. */
-export const checkApproval = (
-	artifact,
-	root = process.cwd(),
-	slices = [],
-	{ isBuild } = {},
-) => {
+export const checkApproval = (artifact, root = process.cwd(), slices = []) => {
 	const seen = inspectApproval(artifact);
 	const why = questionFor(seen);
 	const found = validated(
@@ -165,8 +158,7 @@ export const checkApproval = (
 	if (found.errors.length) return invalid(found);
 	if (why) {
 		const [reason, changes] = why;
-		const question = approveQuestion(artifact, isBuild);
-		return ask({ reason, changes, warnings, question });
+		return ask({ reason, changes, warnings });
 	}
 	return {
 		decision: "keep",
@@ -176,6 +168,39 @@ export const checkApproval = (
 	};
 };
 
+/** The ids of `slices` for `artifact` beside others: those of its own Test Contracts. One
+    that no file has is left with every file, which then refuses it. */
+const slicesIn = (artifact, artifacts, slices) => {
+	const idsOf = (file) =>
+		contractSections(readFileSync(file, "utf-8")).map(({ id }) => id);
+	const own = idsOf(artifact);
+	const all = artifacts.flatMap(idsOf);
+	return slices.filter((id) => own.includes(id) || !all.includes(id));
+};
+
+/** checkApproval of each of `artifacts` (`results`), and the one `question` that asks for the
+    approval of all that wait for it, with `isBuild` for the build too: null when none does, or
+    when one of them is invalid. */
+export const checkApprovals = (
+	artifacts,
+	root = process.cwd(),
+	slices = [],
+	{ isBuild = false } = {},
+) => {
+	const results = artifacts.map((artifact) =>
+		checkApproval(artifact, root, slicesIn(artifact, artifacts, slices)),
+	);
+	const waiting = artifacts.filter((_, i) => results[i].decision === "ask");
+	const isInvalid = results.some(({ decision }) => decision === "invalid");
+	const [first] = waiting;
+	const question =
+		first === undefined || isInvalid
+			? null
+			: printedFor(first, root, approveQuestion(waiting, isBuild));
+	return { results, question };
+};
+
+export const ANSWER_WINDOW_MS = 15 * 60_000;
 // An answer stamped a little ahead of this clock (another process's clock) still holds.
 export const CLOCK_AHEAD_MS = 5000;
 
@@ -250,16 +275,6 @@ export const isProvenance = (value) =>
 	Array.isArray(value.questions) &&
 	value.questions.every(isAnswerRecord);
 
-/** True when `mark` is what bound-question.mjs keeps of one question. */
-const isMark = (mark) =>
-	mark === null ||
-	(isPlainObject(mark) &&
-		(mark.names === undefined ||
-			[mark.names, mark.commits, mark.asks].every(
-				(list) =>
-					Array.isArray(list) && list.every((one) => typeof one === "string"),
-			)));
-
 /** True when `last` has the shape the cycle hook writes. */
 const isLastAnswer = (last) =>
 	isPlainObject(last) &&
@@ -267,9 +282,7 @@ const isLastAnswer = (last) =>
 	!Number.isNaN(Date.parse(last.at)) &&
 	isTextOrNull(last.session_id ?? null) &&
 	Array.isArray(last.questions) &&
-	last.questions.every(isAnswerRecord) &&
-	(last.marks === undefined ||
-		(Array.isArray(last.marks) && last.marks.every(isMark)));
+	last.questions.every(isAnswerRecord);
 
 /** The latest human answer at `file`: `{ last }`, `{ none: true }` when there is no
     file, or `{ problem }` naming why it cannot be used (degrade-distinguishes-broken:
@@ -378,19 +391,30 @@ const mainOf = ({ commonDir, worktree }) =>
 		}));
 
 /** Every human answer that may matter for `feature` in a call from `place`: those of that
-    checkout, of the main one, and of each other linked worktree. Of those last only where an
+    checkout, of the main one, and of each other linked worktree (`answers`), and those to
+    Odin's own questions, given anywhere (`said`). Of the other worktrees only where an
     `odin run` moved the feature are they `isNear`: a no that names nothing, and a file that
     cannot be read, say something of the feature only when they are near. */
 const gatherAnswers = (place, feature) => {
 	const { gitDir, commonDir, worktree } = place;
 	const isMainHere = realPosix(gitDir) === commonDir;
-	return [
+	const checkouts = [
 		{ gitDir, worktree, isNear: true },
 		...(isMainHere ? [] : mainOf(place)),
 		...linkedOf(commonDir, feature).filter(
 			(linked) => !sameWorktree(linked.worktree, worktree),
 		),
-	].flatMap(answersAt);
+	];
+	const isNearAt = (at) =>
+		at === null ||
+		checkouts.some((one) => one.isNear && sameWorktree(one.worktree, at));
+	return {
+		answers: checkouts.flatMap(answersAt),
+		said: answersIn(commonDir).map((answer) => ({
+			...answer,
+			isNear: isNearAt(answer.worktree),
+		})),
+	};
 };
 
 /** Whether the kept `last` is to the approval or the acceptance (`kind`) of `artifact`,
@@ -405,74 +429,107 @@ const isKeptFor = ({ decision, ...last }, { artifact, kind }) => {
 		: file === null || sameWorktree(file, realPosix(artifact));
 };
 
-/** Whether an answer that nothing kept is about it: its question named just this, wherever it
-    was given, and since the contract was approved (`since`, for an acceptance); or, given
-    near, it is to a decision of `odin run`, or a no that names nothing. */
-const isRawFor = ({ last, isNear }, about) =>
-	(isNear && rawNote(last) !== null) ||
-	(saidOf(last, about) !== null && !(Date.parse(last.at) < about.since));
+const refusedFor = (note, isAsked = false) => ({
+	note,
+	isRefused: true,
+	isAsked,
+});
 
-/** The newest answer of `answers` that `clock` lets count and that is about what is to be
-    recorded, or undefined: one kept for it, or one that nothing kept (isRawFor). Of two at
-    one time the kept one, which was moved from the window, and else a no. */
-const newestAbout = (answers, about, clock) => {
-	const rank = (last) => {
-		if (last.decision !== undefined) return 0;
-		return saidOf(last, about) === "yes" ? 2 : 1;
-	};
-	const [newest] = answers
-		.filter(
-			(one) =>
-				one.last !== undefined &&
-				isFreshHere(one.last, one.worktree, clock) &&
-				(one.last.decision === undefined
-					? isRawFor(one, about)
-					: isKeptFor(one.last, about)),
-		)
-		.map(({ last }) => last)
-		.sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || rank(a) - rank(b));
-	return newest;
+/** What the human answer `last` of a checkout says of it: `{ last }` for a yes, a refusal, or
+    null for nothing. One that nothing kept only when it was given near. */
+const verdictOfLast = ({ last, isNear }, about) => {
+	if (last.decision === undefined) {
+		const note = isNear ? rawNote(last) : null;
+		return note === null ? null : refusedFor(note);
+	}
+	if (!isKeptFor(last, about)) return null;
+	const note = keptNote(last, about);
+	return note === null ? { last } : refusedFor(note);
 };
 
-const refusedFor = (note) => ({ note, isRefused: true });
-
-/** The same clock, for an answer of any age: only to say when it was given. */
-const anyAge = (clock) => ({ ...clock, windowMs: Number.POSITIVE_INFINITY });
-
-/** That no answer is about it, and when one was given that is too old to count. An answer
-    to something else is no reason to look further. */
-const noAnswer = (answers, about, clock) => {
-	const late = newestAbout(answers, about, anyAge(clock));
-	const told =
-		late === undefined
-			? ""
-			: `; the last one was given at ${late.at}, too long ago to count`;
-	const what = about.kind === "accept" ? "slice at this commit" : "file";
-	const note = `no answer of the developer in the last ${clock.windowMs / 60_000} min is to a question that names this ${what}${told}: ask them the question given here, with its header and the order of its options as they are, then run this call again`;
-	return { ...refusedFor(note), isMissing: true };
+/** The same of an answer that said-answers.mjs keeps. */
+const verdictOfSaid = (answer, about) => {
+	const said = saidOf(answer, about);
+	if (said === null) return null;
+	if (!said.isYes) return refusedFor(said.note, said.isAsked);
+	const { at, session_id, header, question_sha256, answer: label } = answer;
+	const questions = [{ header, question_sha256, answer: label }];
+	return { last: { at, session_id, questions } };
 };
 
-/** Why nothing may be recorded on the answer `last`, or null when it is a yes to this. */
-const noteOn = (last, about) => {
-	if (last.decision !== undefined) return keptNote(last, about);
-	return rawNote(last) ?? (saidOf(last, about) === "yes" ? null : noNote(last));
+/** Whether `answer` may be about it: a no that does not say of what, only when it was given
+    near and is not to a decision of `odin run` that got it (then the kept one says it). */
+const isOpen = ({ items, isNear, header }, answers) =>
+	items !== null ||
+	(isNear && !answers.some(({ last }) => last?.decision?.id === header));
+
+/** Whether the window's answer `last` is one that `odin run` kept since: the same one, still
+    in the window that gave it. */
+const isMoved = ({ at, decision }, answers) =>
+	decision === undefined &&
+	answers.some(({ last }) => last?.decision !== undefined && last.at === at);
+
+const ageOf = ({ at }, now) => now - Date.parse(at);
+
+/** The gathered answers that count now, each `{ at, says }`, `says` giving what it says of what
+    is to be recorded. */
+const countingNow = ({ answers, said }, about, { now, windowMs }) => {
+	const isWithin = (answer) =>
+		ageOf(answer, now) >= -CLOCK_AHEAD_MS &&
+		ageOf(answer, now) <= SAID_WINDOW_MS;
+	return [
+		...said
+			.filter((one) => isWithin(one) && isOpen(one, answers))
+			.map((one) => ({ at: one.at, says: () => verdictOfSaid(one, about) })),
+		...answers
+			.filter(
+				({ last, worktree }) =>
+					last !== undefined &&
+					isFreshHere(last, worktree, { now, windowMs }) &&
+					!isMoved(last, answers),
+			)
+			.map((one) => ({
+				at: one.last.at,
+				says: () => verdictOfLast(one, about),
+			})),
+	];
+};
+
+/** What the newest of the `counting` answers says that says something; undefined for none.
+    Of two at one time a refusal comes before a yes. */
+const newestVerdict = (counting) => {
+	const byTime = Map.groupBy(counting, ({ at }) => Date.parse(at));
+	for (const at of [...byTime.keys()].sort((a, b) => b - a)) {
+		const verdicts = byTime.get(at).map(({ says }) => says());
+		const found = verdicts.filter((verdict) => verdict !== null);
+		if (found.length > 0) return found.find((one) => one.isRefused) ?? found[0];
+	}
+	return undefined;
+};
+
+/** That no answer is about it. */
+const noAnswer = ({ kind }) => {
+	const what = kind === "accept" ? "slice at this commit" : "file";
+	return refusedFor(
+		`no answer of the developer to a question of Odin's is a yes to this ${what} as it is now: ask them the question given here as it is printed, then run this call again. One that odin run kept counts for ${ANSWER_WINDOW_MS / 60_000} minutes`,
+		true,
+	);
 };
 
 /** The human answer behind what is to be recorded, the approval or the acceptance
-    (`about.kind`) of `about.artifact`, among the gathered `answers`: the newest that is
-    about it decides. `{ last }`, or `{ note, isRefused }` with why nothing may be recorded,
-    `isMissing` when no answer is about it. An answer near that cannot be read may be a newer
+    (`about.kind`) of `about.artifact`, among the gathered ones: the newest that is about it
+    decides. `{ last }`, or `{ note, isRefused, isAsked }` with why nothing may be recorded,
+    and whether the question is to be asked. An answer near that cannot be read may be a newer
     no, so then none is a proof. */
-export const judgeAnswers = (answers, about, clock) => {
-	const broken = answers.find((one) => one.isNear && one.problem !== undefined);
+export const judgeAnswers = (gathered, about, clock) => {
+	const broken = gathered.answers.find(
+		(one) => one.isNear && one.problem !== undefined,
+	);
 	if (broken !== undefined)
 		return refusedFor(
 			`${broken.problem}: it may hold a no; delete it, then ask the developer again`,
 		);
-	const found = newestAbout(answers, about, clock);
-	if (found === undefined) return noAnswer(answers, about, clock);
-	const note = noteOn(found, about);
-	return note === null ? { last: found } : refusedFor(note);
+	return newestVerdict(countingNow(gathered, about, clock)) ?? noAnswer(about);
 };
 
 /** judgeAnswers for a call from `root`. */
@@ -480,13 +537,13 @@ const answerFor = (about, root, clock) => {
 	const place = approvalPlaceOf(about.artifact, root);
 	if (place.outside) return { note: "outside git repository" };
 	if (place.problem) return refusedFor(place.problem);
-	let answers;
+	let gathered;
 	try {
-		answers = gatherAnswers(place, featureOf(about.artifact));
+		gathered = gatherAnswers(place, featureOf(about.artifact));
 	} catch (error) {
 		return refusedFor(`cannot tell whose answer counts: ${error.message}`);
 	}
-	return judgeAnswers(answers, about, clock);
+	return judgeAnswers(gathered, about, clock);
 };
 
 const NOT_KEPT =
@@ -495,7 +552,7 @@ const NOT_KEPT =
 /** What judgeAnswers `found`, where only a kept yes that names the file counts. A kept
     approval names its contracts; a kept acceptance may be of the whole feature. */
 const keptOnly = (found, { kind }) => {
-	if (found.isRefused && !found.isMissing) return found;
+	if (found.isRefused && !found.isAsked) return found;
 	const decision = found.last?.decision;
 	const isIt = decision !== undefined && (kind === "approve" || decision.file);
 	return isIt ? found : refusedFor(NOT_KEPT);
@@ -503,16 +560,15 @@ const keptOnly = (found, { kind }) => {
 
 /** Where the approval (or with `kind` "accept" the acceptance, acceptance.mjs) of
     `artifact` came from: `{ provenance: { asked_at, session_id, questions }, note: null,
-    question_at }` from the human answer that counts for it (judgeAnswers), at most
-    `windowMs` old (5 s ahead allowed), which the cycle hook wrote in
-    `<git-dir>/odin/last-answer.json`; else `{ provenance: null, note, isRefused, question }`
-    with why nothing may be recorded, and the question to ask when nobody answered one, else
-    null. Only outside git nothing is refused. `bound` are the questions of
-    bound-question.mjs that ask for just this, the one to print first. For an acceptance
-    `commit` is the accepted one, `isIn(commits)` says whether one of `commits` holds it
-    (answer-scope.mjs), and `since` is when its contract was approved (ms). In a session of
-    the night nothing may be recorded unless that answer is one that `odin run` kept for just
-    this file (night-own.mjs).
+    question_at }` from the human answer that counts for it (judgeAnswers): one to Odin's own
+    question, at most a day old, or one that `odin run` kept, at most `windowMs` (5 s ahead
+    allowed); else `{ provenance: null, note, isRefused, question }` with why nothing may be
+    recorded, and the question to ask, or null when asking changes nothing. Only outside git
+    nothing is refused. `asked` gives that question (bound-question.mjs). For an acceptance
+    `slice` is what acceptQuestion takes, and `isIn(commits)` says whether one of `commits`
+    holds the accepted one (answer-scope.mjs). In a session of the night nothing may be
+    recorded unless that answer is one that `odin run` kept for just this file
+    (night-own.mjs).
     `options` sets `now` (ms) and `windowMs` for tests. */
 export const provenanceFor = (artifact, root, options = {}) => {
 	const {
@@ -520,19 +576,26 @@ export const provenanceFor = (artifact, root, options = {}) => {
 		now = Date.now(),
 		windowMs = ANSWER_WINDOW_MS,
 		isIn = () => false,
-		bound = [],
-		commit,
-		since,
+		asked,
+		slice,
 	} = options;
-	const about = { artifact, kind, isIn, bound, commit, since };
+	const about = { artifact, kind, isIn, slice };
 	const judged = answerFor(about, root, { now, windowMs });
 	const found = isNightSession(artifact, root)
 		? keptOnly(judged, about)
 		: judged;
 	if (found.last !== undefined) return provenanceOf(found.last);
-	const { note, isRefused = false, isMissing = false } = found;
-	const question = isMissing ? (bound[0]?.question ?? null) : null;
+	const { note, isRefused = false, isAsked = false } = found;
+	const question =
+		isAsked && asked !== undefined ? printedFor(artifact, root, asked()) : null;
 	return { provenance: null, note, isRefused, question };
+};
+
+/** The question to ask of `asked` (bound-question.mjs), kept in the repository of `artifact`
+    as a call from `root` finds it, where its answer is looked for. */
+export const printedFor = (artifact, root, asked) => {
+	const { commonDir } = approvalPlaceOf(artifact, root);
+	return commonDir === undefined ? asked.question : printed(commonDir, asked);
 };
 
 /** What provenanceFor gives for the human answer `last`. */
@@ -573,9 +636,8 @@ export const recordApproval = (
 	const at = nextRecordedAt(datedCopies(artifact));
 	const found = validated(artifact, root, { finalizing: true, slices });
 	if (found.errors.length) return invalid(found);
-	const asked = approveQuestions(artifact);
-	const bound = isBuild ? asked.toReversed() : asked;
-	const origin = provenanceFor(artifact, root, { ...clock, bound });
+	const asked = () => approveQuestion([artifact], isBuild);
+	const origin = provenanceFor(artifact, root, { ...clock, asked });
 	const { provenance, note, question } = origin;
 	if (origin.isRefused)
 		return ask({ reason: note, warnings: found.warnings, question });
@@ -657,9 +719,9 @@ const run = ([command, file, ...rest]) => {
 	if (!["check", "record"].includes(command) || !file) throw new Error(USAGE);
 	const artifact = approvalFile(file);
 	const slices = slicesOf(rest);
-	return command === "check"
-		? checkApproval(artifact, process.cwd(), slices)
-		: recordApproval(artifact, slices);
+	if (command === "record") return recordApproval(artifact, slices);
+	const { results, question } = checkApprovals([artifact], undefined, slices);
+	return { ...results[0], question };
 };
 
 if (isMain(import.meta.url)) {

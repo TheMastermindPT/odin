@@ -15,7 +15,9 @@ import {
 import { dirname, join } from "node:path";
 import * as acceptance from "../../skills/_shared/acceptance.mjs";
 import * as approval from "../../skills/_shared/approval.mjs";
+import { approveQuestion } from "../../skills/_shared/bound-question.mjs";
 import { realPosix } from "../../skills/_shared/real-path.mjs";
+import { keepAnswers } from "../../skills/_shared/said-answers.mjs";
 
 /** The yes to `artifact` as `odin run --answer-to` keeps it: to its approval, or with
     `commit` to its acceptance there. */
@@ -59,6 +61,33 @@ const withAnswer = (gitDir, last, act) => {
 		if (before === null) rmSync(file);
 		else writeFileSync(file, before);
 	}
+};
+
+/** The developer answers `label` to the question `question`, as Odin printed it, in the
+    window at `dir`: what the hook keeps for good of it. */
+export const answerTo = (
+	dir,
+	question,
+	label,
+	{ at = Date.now(), session = "session", worktree = realPosix(dir) } = {},
+) => {
+	const { commonDir } = approval.approvalPlaceOf(join(dir, "x"), dir);
+	const who = {
+		at: new Date(at).toISOString(),
+		session_id: session,
+		worktree,
+	};
+	keepAnswers(commonDir, who, [question], [label]);
+};
+
+/** The question that Odin prints for the approval of `artifact`, also of an approved one. */
+export const approvalOf = (artifact) =>
+	approval.printedFor(artifact, dirname(artifact), approveQuestion([artifact]));
+
+/** Removes what was answered to Odin's questions in the repository of `dir`. */
+export const forgetAnswers = (dir) => {
+	const { commonDir } = approval.approvalPlaceOf(join(dir, "x"), dir);
+	rmSync(join(commonDir, "odin", "answers"), { recursive: true, force: true });
 };
 
 /** Does `act` in a call from `root` while the developer's newest answer is a yes to

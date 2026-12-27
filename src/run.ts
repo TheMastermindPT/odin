@@ -572,7 +572,7 @@ class Run {
 	#handOver(step: Step, { answer, asked }: Brought): void {
 		if (answer === null) return;
 		const who = this.#who();
-		keepAnswer(this.#repo, step.id, answer);
+		keepAnswer(this.#repo, step.id, answer, asked);
 		if (asked === null) return;
 		for (const repo of this.#checkouts) dropAskedPanels(repo, asked, who);
 		if (this.#from !== null) dropAnswerTo(this.#from, asked);

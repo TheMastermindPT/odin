@@ -1,116 +1,50 @@
-// bound-question.mjs: the question that asks for one approval or one acceptance, and how an
-// answer is tied to it. An answer counts only for what its question named (answer-scope.mjs).
+// bound-question.mjs: the questions that Odin writes for approvals and acceptances, each for
+// one file or for several. No other question records one: nothing reads the words of a
+// question that a session wrote itself.
 //
-// Odin's own question has an id as its header, `<8 hex>.q`, made of what a yes would cover:
-// the kind, the file, its contract, the commit and the notes the developer must see. When one
-// of them changes it is another question. The hook that keeps an answer adds which option was
-// picked, by its place, and how many there were, so the words may be in any language.
+// The header is the id, `<8 hex>.q`, made of all that a yes would cover: the kind, each file
+// with its text or its contract, the commit and the notes the developer must see. When one of
+// them changes it is another question. What it covers is kept, by its id, in
+// `<git-common-dir>/odin/questions/<id>.json` when it is printed, so that the answer can be
+// tied to it (said-answers.mjs), whatever the language it is asked in.
 //
-// A question that a session wrote itself has no id. It is about a file when its text names it
-// as `<feature>/<file name>` (`alpha/01-s1`, `alpha/intent`; a path that ends so counts too),
-// and for an acceptance also the commit, 7 characters or more of its id. One question may name
-// several. Its label then has to be Odin's word (isWord), and any other answer to a question
-// that offered such a yes is a no.
-//
-// These marks are kept beside the answer (`marks`, one for each question, null for one that
-// names nothing): hashes of the names, commit ids, the kind of yes that was offered, and
-// numbers, never the text.
-//
-// Importable: isQuestionId, isWord, marksOf, isNamedIn, approveQuestions, acceptQuestion,
-// CHOICES.
+// Importable: isQuestionId, nameOf, approveQuestion, acceptQuestion, printed, questionAt,
+// writeWhole, dropOlder, CHOICES.
 
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { contractText } from "./append-only.mjs";
+import { createHash, randomUUID } from "node:crypto";
+import {
+	existsSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	renameSync,
+	rmSync,
+	statSync,
+	writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
+import { withoutBookkeeping } from "./append-only.mjs";
 import { numbered } from "./interrupted-choice.mjs";
+import { realPosix } from "./real-path.mjs";
 
 const QUESTION_ID = /^[0-9a-f]{8}\.q$/;
+/** How long a question is kept: its panel may stay open for days. */
+const KEPT_MS = 14 * 24 * 60 * 60_000;
+/** A longer question is refused by the dialog of Claude Code. */
+const QUESTION_MAX = 1600;
 
-/** Whether `text` is the id of a question that Odin wrote for one approval or acceptance. */
+/** Whether `text` is the id of a question that Odin wrote for approvals or acceptances. */
 export const isQuestionId = (text) =>
 	typeof text === "string" && QUESTION_ID.test(text);
 
-const hashOf = (text) => createHash("sha256").update(text).digest("hex");
-
-// ---- what a question names ----
-
-/** `alpha/01-s1` for a slice file of the feature alpha, `designs/brief` for a flat one. */
-const nameOf = (path) =>
-	path
-		.replaceAll("\\", "/")
-		.replace(/^.*\.odin\/artifacts\//, "")
+/** `alpha/01-s1` for a slice file of the feature alpha, `designs/brief` for a flat one: the
+    same for every worktree. */
+export const nameOf = (artifact) =>
+	realPosix(artifact)
+		.replace(/^.*\/\.odin\/artifacts\//, "")
 		.replace(/^features\//, "")
 		.replace("/slices/", "/")
 		.replace(/\.md$/, "");
-
-const nameHash = (path) => hashOf(nameOf(path).toLowerCase());
-
-const WORD = /[^\s"'`“”‘’«»()<>[\]{},;:?!*|]+/gu;
-
-const namesIn = (text) =>
-	(text.match(WORD) ?? [])
-		.filter((word) => /[\\/]/.test(word))
-		.map((word) => nameHash(word.replace(/\.+$/, "")));
-
-const commitsIn = (text) =>
-	text.toLowerCase().match(/\b[0-9a-f]{7,64}\b/g) ?? [];
-
-/** The place of the label `answer` among `labels`, from 1; null when it is none of them, or
-    says another number than its place. */
-const placeOf = (labels, answer) => {
-	const at = labels.indexOf(answer) + 1;
-	const said = /^\s*(\d+)\s*[.)]/.exec(String(answer))?.[1];
-	return at === 0 || (said !== undefined && Number(said) !== at) ? null : at;
-};
-
-/** The labels that say something of an approval or an acceptance, without their number and
-    "(Recommended)". The skills offer these (briefs-and-approvals.md); any other label, such
-    as "Accept without proof" or "Yes", is no such word. */
-const WORDS = {
-	changes: /^request changes$/i,
-	approve:
-		/^approve(?: (?:the )?(?:contract|slice|intent|design|brief|behaviors))?(?: (?:and build|without (?:the )?build))?$/i,
-	accept: /^accept(?: (?:the |this )?(?:slice|revision|result))?$/i,
-};
-
-/** Whether one of the labels in `answer`, joined as the hook joins them, is the word `name`. */
-export const isWord = (answer, name) =>
-	String(answer)
-		.split(", ")
-		.map((label) => label.trim().replace(/^\d+\s*[.)]\s*/, ""))
-		.map((label) => label.replace(/ \(recommended\)$/i, ""))
-		.some((label) => WORDS[name].test(label));
-
-const markOf = (asked, answer) => {
-	const { header, question, options } = Object(asked);
-	const labels = (Array.isArray(options) ? options : []).map(
-		(option) => option?.label,
-	);
-	if (isQuestionId(header))
-		return { option: placeOf(labels, answer), of: labels.length };
-	const text = typeof question === "string" ? question : "";
-	const names = namesIn(text);
-	if (names.length === 0) return null;
-	const asks = ["approve", "accept"].filter((kind) =>
-		labels.some((label) => isWord(label, kind)),
-	);
-	return { names, commits: commitsIn(text), asks };
-};
-
-/** `{ marks }` of a panel's `questions`, as they were asked, with the `answers` as they are
-    kept (`{ answer }`); `{}` when none of them names anything. */
-export const marksOf = (questions, answers) => {
-	const marks = questions.map((one, i) => markOf(one, answers[i]?.answer));
-	return marks.some((mark) => mark !== null) ? { marks } : {};
-};
-
-/** Whether the question with `mark` names the file `artifact`, and `commit` when one is
-    given. */
-export const isNamedIn = (mark, artifact, commit) =>
-	(mark?.names ?? []).includes(nameHash(artifact)) &&
-	(commit === undefined || mark.commits.some((id) => commit.startsWith(id)));
-
-// ---- the questions that Odin writes ----
 
 /** The label and the description of each choice (src/run-decision.ts offers them too). */
 export const CHOICES = Object.freeze({
@@ -120,53 +54,117 @@ export const CHOICES = Object.freeze({
 });
 
 const BUILD = [
-	"Approve and build",
-	"Its build starts without another question",
+	["Approve and build", "Its build starts without another question"],
+	["Approve without the build", CHOICES.approve[1]],
 ];
-const NO_BUILD = ["Approve without the build", CHOICES.approve[1]];
 
-/** `{ id, yes, question }`: the question `text` with its `choices`, the last of them the no,
-    as AskUserQuestion takes it, and how many of its first options are a yes. */
-const bound = (key, text, choices) => {
-	const id = `${hashOf(JSON.stringify(key)).slice(0, 8)}.q`;
+const hashOf = (value) =>
+	createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/** `text` and as many of `notes` as fit, and how many are left out. */
+const withNotes = (text, notes) => {
+	for (let shown = notes.length; shown >= 0; shown -= 1) {
+		const left = notes.length - shown;
+		const more =
+			left === 0
+				? []
+				: [`${left} more to judge: read the message before this question.`];
+		const whole = [text, ...notes.slice(0, shown), ...more].join(" ");
+		if (whole.length <= QUESTION_MAX) return whole;
+	}
+	throw new Error("one question cannot name so many files: ask for fewer");
+};
+
+/** `{ id, kind, items, yes, question }`: what is kept, and `question` as AskUserQuestion takes
+    it. The first `yes` options are a yes, the one after them the no. */
+const bound = ({ kind, items, key, text, notes = [], choices }) => {
+	const id = `${hashOf([kind, key]).slice(0, 8)}.q`;
 	const options = [...choices, CHOICES.changes].map(
 		([label, description], at) => ({ label: numbered(label, at), description }),
 	);
-	return {
-		id,
-		yes: choices.length,
-		question: { header: id, question: text, options },
-	};
+	const question = { header: id, question: withNotes(text, notes), options };
+	return { id, kind, items, yes: choices.length, question };
 };
 
-/** The two questions that ask for the approval of `artifact` as it is written now: the plain
-    one, and the one that asks for its build too. Lines that an approval allows to be added
-    make no other question. */
-export const approveQuestions = (artifact) => {
-	const name = nameOf(artifact);
-	const key = [
-		"approve",
-		name,
-		hashOf(contractText(readFileSync(artifact, "utf-8"))),
-	];
-	const text = `Do you approve ${name} as it is written now`;
-	return [
-		bound(key, `${text}?`, [CHOICES.approve]),
-		bound([...key, "build"], `${text}, and does its build start?`, [
-			BUILD,
-			NO_BUILD,
-		]),
-	];
+const namesIn = (items) => items.map(({ name }) => name).join(" and ");
+
+/** The question for the approval of `artifacts` as they are written now, with `isBuild` for
+    the build too. */
+export const approveQuestion = (artifacts, isBuild = false) => {
+	const items = artifacts.map((artifact) => ({
+		name: nameOf(artifact),
+		text: readFileSync(artifact, "utf-8"),
+	}));
+	const texts = items.map(({ name, text }) => [name, withoutBookkeeping(text)]);
+	const verb = items.length === 1 ? "it is" : "they are";
+	const build = isBuild ? ", and does the build start" : "";
+	return bound({
+		kind: "approve",
+		items,
+		key: [isBuild, texts],
+		text: `Do you approve ${namesIn(items)} as ${verb} written now${build}?`,
+		choices: isBuild ? BUILD : [CHOICES.approve],
+	});
 };
 
-/** The question that asks to accept the slice file `artifact`, under the contract with `hash`,
-    as it was built at `commit` (a full id), with `notes`, what the developer must see. */
-export const acceptQuestion = ({ artifact, hash, commit, notes = [] }) => {
-	const name = nameOf(artifact);
-	const text = `Do you accept ${name} as it was built at commit ${commit.slice(0, 7)}?`;
-	return bound(
-		["accept", name, hash, commit, notes],
-		[text, ...notes].join(" "),
-		[CHOICES.accept],
-	);
+/** The question that asks to accept `slices`, each `{ artifact, hash, commit, notes }`: the
+    slice file, the hash of the contract that governs it, the commit it was built at (a full
+    id) and what the developer must see. */
+export const acceptQuestion = (slices) => {
+	const items = slices.map(({ artifact, hash, commit, notes = [] }) => ({
+		name: nameOf(artifact),
+		...{ hash, commit, notes },
+	}));
+	const commits = [...new Set(items.map(({ commit }) => commit.slice(0, 7)))];
+	return bound({
+		kind: "accept",
+		items,
+		key: items,
+		text: `Do you accept ${namesIn(items)} as built at commit ${commits.join(" and ")}?`,
+		notes: [...new Set(items.flatMap(({ notes }) => notes))],
+		choices: [CHOICES.accept],
+	});
+};
+
+// ---- the files ----
+
+/** Writes `value` to `file` through a temp file, so that no reader sees half of it. */
+export const writeWhole = (file, value) => {
+	mkdirSync(dirname(file), { recursive: true });
+	const next = `${file}.${randomUUID()}.tmp`;
+	try {
+		writeFileSync(next, JSON.stringify(value), { flag: "wx" });
+		renameSync(next, file);
+	} finally {
+		rmSync(next, { force: true });
+	}
+};
+
+/** Removes the files in `folder` that were written more than `ms` ago. One that another
+    process removed meanwhile is gone all the same. */
+export const dropOlder = (folder, ms) => {
+	for (const name of readdirSync(folder)) {
+		const file = join(folder, name);
+		const at = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+		if (at !== undefined && Date.now() - at > ms) rmSync(file, { force: true });
+	}
+};
+
+const folderOf = (commonDir) => join(commonDir, "odin", "questions");
+
+/** Keeps what the question `asked` covers in the repository with the git folder `commonDir`,
+    and gives the question to ask. */
+export const printed = (commonDir, asked) => {
+	const folder = folderOf(commonDir);
+	writeWhole(join(folder, `${asked.id}.json`), asked);
+	dropOlder(folder, KEPT_MS);
+	return asked.question;
+};
+
+/** What the question `id` covers, or null when Odin never printed it here. Throws when it
+    cannot be read. */
+export const questionAt = (commonDir, id) => {
+	const file = join(folderOf(commonDir), `${id}.json`);
+	if (!isQuestionId(id) || !existsSync(file)) return null;
+	return JSON.parse(readFileSync(file, "utf-8"));
 };

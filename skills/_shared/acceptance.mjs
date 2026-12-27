@@ -393,9 +393,8 @@ export const recordAcceptance = (
 	const recordedAt = plan.at.toISOString();
 	const isIn = (commits) =>
 		commits.some((tip) => isAncestor(plan.worktree, commit, tip));
-	const { hash, at: since } = contract;
-	const bound = [acceptQuestion({ artifact, hash, commit, notes })];
-	const about = { isIn, bound, commit, since };
+	const slice = { artifact, hash: contract.hash, commit, notes };
+	const about = { isIn, slice, asked: () => acceptQuestion([slice]) };
 	const origin = originOf(artifact, root, { ...options, ...about });
 	const { provenance, note } = origin;
 	if (origin.isRefused) return refused(note, [], origin.question);

@@ -47,16 +47,14 @@ import {
 	type Unproven,
 } from "../skills/_shared/acceptance.mjs";
 import { approvalFile, type LastAnswer } from "../skills/_shared/approval.mjs";
-import {
-	acceptQuestion,
-	type Question,
-} from "../skills/_shared/bound-question.mjs";
+import type { Question, ToAccept } from "../skills/_shared/bound-question.mjs";
 import {
 	type AcceptPlace,
 	missingAt,
 	waivedBy,
 	waiverQuestion,
 } from "./accept-gate.ts";
+import { checkedAll, type Judged } from "./accept-several.ts";
 import { PROVENANCE, QUESTION } from "./approve.ts";
 import { parseCall } from "./args.ts";
 import { fillContext } from "./call-context.ts";
@@ -73,7 +71,7 @@ import { nextOfFeature } from "./status-read.ts";
 import { UNPROVEN } from "./status-schema.ts";
 
 const USAGE =
-	'odin accept [<slice-file>] [--commit <sha>] [--check] [--evidence <path:line>] [--unproven "<why it cannot be proven here>"]';
+	'odin accept [<slice-file>] [--commit <sha>] [--check [<slice-file>]...] [--evidence <path:line>] [--unproven "<why it cannot be proven here>"]';
 
 const str = schema.string;
 
@@ -96,6 +94,7 @@ const DATA_SCHEMA = schema.oneOf(
 		slice_file: str(),
 		commit: str(),
 		decision_notes: schema.array(str()),
+		slice_files: schema.array(str()),
 		question: QUESTION,
 	}),
 	schema.object({
@@ -241,19 +240,8 @@ type Target = {
 /** A place whose notes for the developer are known. */
 type Placed = AcceptPlace & { readonly decisionNotes: readonly string[] };
 
-/** The question that asks for the acceptance at `place`, under the contract with `hash`. */
-const toAccept = (
-	{ file: artifact, commit, decisionNotes: notes }: Placed,
-	hash: string,
-): Question => acceptQuestion({ artifact, hash, commit, notes }).question;
-
-/** `--check` found nothing missing: the question to ask, or none when the developer said yes
-    to the gap, which is the acceptance. */
-const ready = (
-	place: Placed,
-	waived: Waived | null,
-	hash: string,
-): CommandResult => ({
+/** `--check` found nothing missing. */
+const ready = (place: Placed, waived: Waived | null): CommandResult => ({
 	status: "ok",
 	exitCode: 0,
 	summary: [
@@ -264,7 +252,6 @@ const ready = (
 		decision: "ready",
 		slice_file: place.file,
 		commit: place.commit,
-		question: waived === null ? toAccept(place, hash) : null,
 	},
 });
 
@@ -280,12 +267,20 @@ const withNotes = (
 			}
 		: result;
 
+/** The acceptance of `place` under the contract `hash`, as Odin's question names it. */
+const toAccept = (place: Placed, hash: string): ToAccept => ({
+	artifact: place.file,
+	hash,
+	commit: place.commit,
+	notes: place.decisionNotes,
+});
+
 /** The acceptance of `target`: its plan, then its proofs, then the record. */
-const judged = (target: Target, options: Options): CommandResult => {
+const judged = (target: Target, options: Options): Judged => {
 	const { cwd, sliceFile } = target;
 	const plan = planAcceptance(sliceFile, target.commit, cwd);
 	if (plan.decision === "refused")
-		return withNotes(refusal(sliceFile, plan), []);
+		return { result: withNotes(refusal(sliceFile, plan), []) };
 	const { commit, worktree, contract } = plan;
 	const asked = {
 		file: sliceFile,
@@ -296,20 +291,22 @@ const judged = (target: Target, options: Options): CommandResult => {
 	};
 	const { owed, kept, stop, notes, decisionNotes } = missingAt(asked);
 	// `--check` is about the proofs: it still says what the question must tell.
-	if (stop !== null && !options.check)
-		return withNotes(refusal(sliceFile, { reason: stop }), decisionNotes);
+	if (stop !== null && !options.check) {
+		const stopped = refusal(sliceFile, { reason: stop });
+		return { result: withNotes(stopped, decisionNotes) };
+	}
 	const place = { ...asked, kept, decisionNotes };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
 		);
-	const result = withNotes(
-		decided(place, owed, { ...options, hash: contract.hash }),
-		decisionNotes,
-	);
+	const result = withNotes(decided(place, owed, options), decisionNotes);
 	return {
-		...result,
-		diagnostics: [...(result.diagnostics ?? []), ...notes],
+		result: {
+			...result,
+			diagnostics: [...(result.diagnostics ?? []), ...notes],
+		},
+		toAsk: owed.length === 0 ? toAccept(place, contract.hash) : undefined,
 	};
 };
 
@@ -329,13 +326,13 @@ const gapOf = (
 const decided = (
 	place: Placed,
 	owed: readonly Missing[],
-	options: Options & { readonly hash: string },
+	options: Options,
 ): CommandResult => {
 	const { file: sliceFile, commit, cwd } = place;
-	const { unproven: why, evidence, hash } = options;
+	const { unproven: why, evidence } = options;
 	const waived = waivedOf(place, owed, why);
 	if (owed.length > 0 && waived === null) return owedRefusal(place, owed, why);
-	if (options.check) return ready(place, waived, hash);
+	if (options.check) return ready(place, waived);
 	return resultFor(
 		sliceFile,
 		recordAcceptance(sliceFile, commit, cwd, {
@@ -362,6 +359,13 @@ const tellOr = (run: () => CommandResult): CommandResult => {
 	}
 };
 
+const refuseMore = (others: readonly string[]): void => {
+	if (others.length > 0)
+		throw new UsageError(
+			`unexpected argument: ${others.join(" ")} (only --check takes several slices, without --unproven)`,
+		);
+};
+
 const parse = (args: readonly string[]) => {
 	const { values, positionals } = parseCall(args, {
 		commit: { type: "string" },
@@ -369,14 +373,12 @@ const parse = (args: readonly string[]) => {
 		check: { type: "boolean" },
 		unproven: { type: "string" },
 	});
-	if (positionals.length > 1)
-		throw new UsageError(
-			`unexpected argument: ${positionals.slice(1).join(" ")}`,
-		);
-	if (values.commit === "") throw new UsageError("--commit needs a value");
 	const { commit, evidence, check = false } = values;
 	const unproven = reasonOf(values.unproven, evidence);
-	return { file: positionals[0], commit, evidence, check, unproven };
+	const [file, ...others] = positionals;
+	if (!check || unproven !== undefined) refuseMore(others);
+	if (commit === "") throw new UsageError("--commit needs a value");
+	return { file, others, commit, evidence, check, unproven };
 };
 
 /** The reason `--unproven` gives, or undefined without the flag. */
@@ -414,7 +416,15 @@ export const acceptCommand: Command = {
 		);
 		const sliceFile = approvalFile(filled.values["slice-file"] ?? "", cwd);
 		const commit = filled.values.candidate ?? "";
-		const result = tellOr(() => judged({ cwd, sliceFile, commit }, options));
+		const others = options.others.map((file) => approvalFile(file, cwd));
+		const more = [...new Set(others)].filter((file) => file !== sliceFile);
+		const judgedOne = (file: string): Judged =>
+			judged({ cwd, sliceFile: file, commit }, options);
+		const result = tellOr(() =>
+			options.check
+				? checkedAll(cwd, [judgedOne(sliceFile), ...more.map(judgedOne)])
+				: judgedOne(sliceFile).result,
+		);
 		return withGuidance(result, {
 			...(filled.context === undefined ? {} : { context: filled.context }),
 			...(result.status === "broken"

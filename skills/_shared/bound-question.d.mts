@@ -1,7 +1,5 @@
 // Types of bound-question.mjs, for src/ (allowJs is off).
 
-import type { AnswerMark } from "./approval.mjs";
-
 /** One question as AskUserQuestion takes it. */
 export type Question = {
 	readonly header: string;
@@ -12,6 +10,17 @@ export type Question = {
 	}[];
 };
 
+/** A question of Odin's, with what a yes to it covers. */
+export type Asked = { readonly id: string; readonly question: Question };
+
+/** One slice that an acceptance is asked for. */
+export type ToAccept = {
+	readonly artifact: string;
+	readonly hash: string;
+	readonly commit: string;
+	readonly notes?: readonly string[];
+};
+
 export declare const CHOICES: Readonly<
 	Record<
 		"accept" | "approve" | "changes",
@@ -19,18 +28,4 @@ export declare const CHOICES: Readonly<
 	>
 >;
 
-export declare const marksOf: (
-	questions: readonly unknown[],
-	answers: readonly { readonly answer: string | null }[],
-) => { readonly marks?: readonly (AnswerMark | null)[] };
-
-export declare const acceptQuestion: (about: {
-	readonly artifact: string;
-	readonly hash: string;
-	readonly commit: string;
-	readonly notes?: readonly string[];
-}) => {
-	readonly id: string;
-	readonly yes: number;
-	readonly question: Question;
-};
+export declare const acceptQuestion: (slices: readonly ToAccept[]) => Asked;

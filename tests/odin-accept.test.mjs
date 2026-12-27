@@ -5,7 +5,6 @@
 // resolve, a file that is no slice, or an earlier record that cannot be read. Real
 // repositories; the command runs in-process through the dispatcher.
 
-import { createHash } from "node:crypto";
 import {
 	appendFileSync,
 	existsSync,
@@ -20,10 +19,10 @@ import {
 	acceptancesOf,
 	recordAcceptance,
 } from "../skills/_shared/acceptance.mjs";
-import { marksOf } from "../skills/_shared/bound-question.mjs";
 import { acceptCommand } from "../src/accept.ts";
 import { runCli } from "../src/cli.ts";
 import { envelopeSchema } from "../src/contract.ts";
+import { yesTo } from "./helpers/accept-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { preflightAt, redAt } from "./helpers/next-fixtures.mjs";
 import { recordApproval } from "./helpers/said-yes.mjs";
@@ -31,7 +30,6 @@ import {
 	docText,
 	featureFile,
 	git,
-	gitDirOf,
 	ignoredOdinRepo,
 	put,
 	temps,
@@ -82,27 +80,7 @@ const contractHash = (dir) =>
 		.find(Boolean);
 
 /** The developer's yes in `dir` to slice s1 as it is at the commit `rev`. */
-const answer = (dir, at = new Date().toISOString(), rev = "HEAD") => {
-	const question = `Accept alpha/01-s1 at ${git(dir, "rev-parse", rev)}?`;
-	const questions = [
-		{
-			header: "Checkpoint",
-			question_sha256: createHash("sha256").update(question).digest("hex"),
-			answer: "Accept",
-		},
-	];
-	return put(
-		gitDirOf(dir),
-		"odin/last-answer.json",
-		JSON.stringify({
-			at,
-			session_id: "session",
-			worktree: dir,
-			questions,
-			...marksOf([{ question }], questions),
-		}),
-	);
-};
+const answer = (dir, at, rev = "HEAD") => yesTo(dir, rev, { at });
 
 describe("odin accept: what comes next", () => {
 	it.each([["main"], ["--detach"]])(
@@ -155,52 +133,24 @@ describe("odin accept: what comes next", () => {
 	);
 });
 
-describe("odin accept: the last answer beside the approval of the contract", () => {
-	const ago = (seconds) => new Date(Date.now() - seconds * 1000).toISOString();
-	/** The last answer: when its question was asked, and when it was given. */
-	const answered = (dir, question_at, at) => {
-		const file = answer(dir, at);
-		const last = JSON.parse(readFileSync(file, "utf-8"));
-		writeFileSync(file, JSON.stringify({ ...last, question_at }));
-	};
+describe("odin accept: the answer that lets a proof go, beside the approval of the contract", () => {
+	const at = (seconds) => new Date(Date.now() + seconds * 1000).toISOString();
 
-	it(
-		"one given before the approval is none for the acceptance: the question is given",
-		() => {
-			const { dir, slice, commit } = built({ approve: false });
-			answered(dir, ago(60), ago(30));
-			recordApproval(slice, ["s1"], dir);
-			expect(recordAcceptance(slice, commit, dir)).toMatchObject({
-				decision: "refused",
-				question: { header: expect.stringMatching(/\.q$/) },
-			});
-			answered(dir, null, undefined);
-			expect(recordAcceptance(slice, commit, dir).decision).toBe("recorded");
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"asked before the approval and answered after it is refused, also when the contract is the same",
-		() => {
+	it.each([
+		["asked before the approval and answered after it", at(-60), "refused"],
+		["whose question has no time", null, "recorded"],
+		["without a word of when it was asked", undefined, "recorded"],
+	])(
+		"%s",
+		(_, question_at, decision) => {
 			const { dir, slice, commit } = built();
-			answered(dir, ago(60), new Date(Date.now() + 1000).toISOString());
-			const { exitCode, envelope } = accept(dir, slice, "--commit", commit);
-			expect(exitCode).toBe(1);
-			expect(envelope.data.reason).toBe(
-				"its contract was approved after the question of the last answer was asked; ask for the acceptance again",
-			);
-			expect(recordsIn(dir)).toEqual([]);
-		},
-		TIMEOUT,
-	);
-
-	it.each([[undefined], [null]])(
-		"an answer whose question has no time (%s) refuses nothing",
-		(question_at) => {
-			const { dir, slice, commit } = built();
-			answered(dir, question_at, new Date(Date.now() + 1000).toISOString());
-			expect(recordAcceptance(slice, commit, dir).decision).toBe("recorded");
+			const last = { at: at(1), session_id: "s", questions: [], question_at };
+			const result = recordAcceptance(slice, commit, dir, { answer: last });
+			expect(result.decision).toBe(decision);
+			if (decision === "refused")
+				expect(result.reason).toBe(
+					"its contract was approved after the question of the last answer was asked; ask for the acceptance again",
+				);
 		},
 		TIMEOUT,
 	);
@@ -242,17 +192,13 @@ describe("odin accept: recording", () => {
 	);
 
 	it(
-		"is refused with the time of an answer that is too old, and with the question",
+		"is refused with the question when the answer is of the day before yesterday",
 		() => {
 			const { dir, slice, commit } = built();
-			const at = new Date(Date.now() + 1000).toISOString();
-			answer(dir, at);
-			const now = Date.parse(at) + 16 * 60_000;
+			answer(dir);
+			const now = Date.now() + 48 * 60 * 60_000;
 			expect(recordAcceptance(slice, commit, dir, { now })).toMatchObject({
 				decision: "refused",
-				reason: expect.stringContaining(
-					`the last one was given at ${at}, too long ago to count: ask them`,
-				),
 				question: { header: expect.stringMatching(/\.q$/) },
 			});
 			expect(recordsIn(dir)).toEqual([]);

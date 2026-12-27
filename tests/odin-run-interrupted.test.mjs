@@ -34,6 +34,7 @@ import {
 	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { approvalOf, forgetAnswers } from "./helpers/said-yes.mjs";
 import { commonDirOf, git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -168,6 +169,9 @@ const APPROVAL = {
 	multiSelect: false,
 	options: [{ label: "Approve" }, { label: "Change" }],
 };
+/** The question that Odin prints for the approval of the intent. */
+const approvalIn = (w) =>
+	approvalOf(`${w.main}/.odin/artifacts/features/alpha/intent.md`);
 /** The human answer that would prove an approval (or `kind`) of `feature` recorded from
     `dir`. */
 const proofIn = (w, dir, feature = "alpha", kind = "approve") => {
@@ -444,10 +448,11 @@ describe("a session that was interrupted during its step", () => {
 			interrupted(w);
 			const stop = run(w);
 			const at = w[where];
-			answerInWindow(at, [APPROVAL], "Approve");
+			const own = approvalIn(w);
+			answerInWindow(at, [own], "1. Approve");
 			const { id, asked } = stop.envelope.data;
 			const [decision] = JSON.parse(asked).questions;
-			answerInWindow(at, [APPROVAL, decision], "Change", RESUME);
+			answerInWindow(at, [own, decision], "2. Request changes", RESUME);
 			const kept = run(w, [`--answer-to=${id}`, `--answer=${RESUME}`], {
 				isBare: true,
 				cwd: at,
@@ -480,12 +485,13 @@ describe("a session that was interrupted during its step", () => {
 					expect(proofIn(w, dir, "alpha", "accept"), label).toBe(null);
 				}
 				// Nor beside a question that was left without an answer.
-				answerInWindow(dir, [APPROVAL, ...questions], null, RESUME);
+				const own = approvalIn(w);
+				answerInWindow(dir, [own, ...questions], null, RESUME);
 				expect(proofIn(w, dir)).toBe(null);
 				// An approval in the same panel is the developer's own.
-				answerInWindow(dir, [APPROVAL, ...questions], "Approve", RESUME);
-				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");
-				rmSync(answerFile(dir));
+				answerInWindow(dir, [own, ...questions], "1. Approve", RESUME);
+				expect(proofIn(w, dir)?.questions[0].answer).toBe("1. Approve");
+				forgetAnswers(dir);
 			}
 		},
 		TIMEOUT,

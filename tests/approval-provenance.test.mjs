@@ -24,12 +24,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import * as approval from "../skills/_shared/approval.mjs";
-import { marksOf } from "../skills/_shared/bound-question.mjs";
 import { cycleShardPath } from "../skills/_shared/cycles.mjs";
 import { realPath, realPosix } from "../skills/_shared/real-path.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { answerTo } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -37,7 +37,7 @@ const HOOK = join(ROOT, "hooks", "record-cycle-event.mjs");
 const TEST_TIMEOUT = scaled(60_000);
 const MINUTE = 60_000;
 const NO_ANSWER =
-	/^no answer of the developer in the last 15 min is to a question that names this file/;
+	/^no answer of the developer to a question of Odin's is a yes to this file/;
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), "odin-w3c-p3-"))).replaceAll(
 	"\\",
@@ -129,42 +129,23 @@ const RECORDED_QUESTIONS = [
 	{ header: null, question_sha256: sha("Secret C?"), answer: null },
 ];
 
-/** A last-answer file at `at` (ms) for `worktree`, written as the hook writes it: the yes
-    to a question that names the briefs `names`. */
-const putAnswer = (dir, { at, names, worktree = realPosix(dir) }) => {
-	const file = lastAnswerOf(dir);
-	const question = `Approve ${names.map((name) => `designs/${name}`).join(", ")}?`;
-	const questions = [
-		{ header: "Scope", question_sha256: sha(question), answer: "Approve" },
-	];
-	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(
-		file,
-		JSON.stringify({
-			at: new Date(at).toISOString(),
-			session_id: "s-old",
-			worktree,
-			questions,
-			...marksOf([{ question }], questions),
-		}),
-	);
-	return file;
-};
+/** The question that Odin prints for the briefs `names` of `home`. */
+const questionFor = (home, names) =>
+	approval.checkApprovals(
+		names.map((name) => putBrief(home, name)),
+		home,
+	).question;
 
-/** The developer's yes in the window at `cwd` to the briefs `names`, as the hook gets it. */
+/** The developer's yes at `at` (ms) in the window at `dir` to the briefs `names` of `home`. */
+const putAnswer = (dir, { names, home = dir, ...given }) =>
+	answerTo(dir, questionFor(home, names), "1. Approve", given);
+
+/** The same yes as the hook gets it. */
 const saidYes = (cwd, ...names) => {
-	const question = `Approve ${names.map((name) => `designs/${name}.md`).join(" and ")}?`;
+	const asked = questionFor(cwd, names);
 	return {
-		...answered(cwd, { answers: { [question]: "Approve" } }),
-		tool_input: {
-			questions: [
-				{
-					question,
-					header: "Scope",
-					options: [{ label: "Approve" }, { label: "Request changes" }],
-				},
-			],
-		},
+		...answered(cwd, { answers: { [asked.question]: "1. Approve" } }),
+		tool_input: { questions: [asked] },
 	};
 };
 
@@ -249,7 +230,8 @@ describe("W3c P3: approval records where the approval came from", () => {
 			putAnswer(main, { at: now - MINUTE, names: ["shared"] });
 			expect(askedAt("shared")).toBe(new Date(now - MINUTE).toISOString());
 			expect(askedAt("shared2")).toBeUndefined();
-			putAnswer(wt, { at: now - 2 * MINUTE, names: ["shared2"] });
+			const names = ["shared2"];
+			putAnswer(wt, { at: now - 2 * MINUTE, names, home: main });
 			expect(askedAt("shared2")).toBe(new Date(now - 2 * MINUTE).toISOString());
 		},
 		TEST_TIMEOUT,
@@ -285,43 +267,35 @@ describe("W3c P3: approval records where the approval came from", () => {
 	);
 
 	it(
-		"on a stale, a future or another worktree's answer nothing is recorded, with why",
+		"on an answer of two days ago or of the future nothing is recorded, and the question is given",
 		() => {
 			const repo = repoOn();
 			const now = Date.parse("2026-11-27T12:00:00.000Z");
-			const copies = () => readdirSync(join(repo, ".odin")).sort();
-			for (const [label, answer, options] of [
-				["stale", { at: now - 16 * MINUTE }, { now }],
-				["future", { at: now + 6000 }, { now }],
-				["elsewhere", { at: now, worktree: `${TMP}/elsewhere` }, { now }],
-				// An answer given from inside .git or a bare repository names no worktree.
-				["no worktree", { at: now, worktree: null }, { now }],
-				["narrow window", { at: now - 2 * MINUTE }, { now, windowMs: MINUTE }],
+			const DAY = 24 * 60 * MINUTE;
+			for (const [label, at] of [
+				["none", null],
+				["stale", now - DAY - MINUTE],
+				["future", now + 6000],
 			]) {
-				putAnswer(repo, { ...answer, names: ["brief"] });
-				const res = record(putBrief(repo), options);
+				if (at !== null) putAnswer(repo, { at, names: ["brief"] });
+				const res = record(putBrief(repo), { now });
 				expect(res, label).toMatchObject({
 					decision: "ask",
+					reason: expect.stringMatching(NO_ANSWER),
 					question: { header: expect.stringMatching(/^[0-9a-f]{8}\.q$/) },
 				});
-				const [minutes, isLate] = {
-					stale: [15, true],
-					"narrow window": [1, true],
-				}[label] ?? [15, false];
-				expect(res.reason, label).toContain(`in the last ${minutes} min `);
-				// An old answer to this is told, with when it was given.
-				const late = `; the last one was given at ${new Date(answer.at).toISOString()}, too long ago to count: ask them`;
-				expect(res.reason.includes(late), label).toBe(isLate);
-				expect(copies(), label).toEqual(["artifacts"]);
+				expect(readdirSync(join(repo, ".odin")), label).toEqual(["artifacts"]);
 			}
-			// No answer file at all.
-			rmSync(lastAnswerOf(repo));
-			expect(record(putBrief(repo), { now }).reason).toMatch(NO_ANSWER);
-			expect(copies()).toEqual(["artifacts"]);
-			// Edges: 5 s ahead (a clock a little apart) and exactly 15 min old still hold.
-			for (const at of [now + 5000, now - 15 * MINUTE]) {
-				putAnswer(repo, { at, names: ["edge"] });
-				const res = record(putBrief(repo, "edge"), { now });
+			// Edges: 5 s ahead (a clock a little apart) and exactly a day old still hold. It
+			// does not matter from which folder it was given.
+			for (const [at, worktree] of [
+				[now - DAY, `${TMP}/elsewhere`],
+				[now, null],
+				[now + 5000, undefined],
+			]) {
+				const name = `edge-${count++}`;
+				putAnswer(repo, { at, worktree, names: [name] });
+				const res = record(putBrief(repo, name), { now });
 				expect(res.provenance?.asked_at).toBe(new Date(at).toISOString());
 			}
 		},
@@ -417,7 +391,7 @@ describe("W3c P3: approval records where the approval came from", () => {
 				decision: "recorded",
 				provenance: {
 					session_id: "s-p3",
-					questions: [{ header: "Scope", answer: "Approve" }],
+					questions: [{ answer: "1. Approve" }],
 				},
 				provenance_note: null,
 			});

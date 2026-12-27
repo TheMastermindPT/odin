@@ -6,12 +6,11 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect } from "vitest";
 import { approvalFile } from "../../skills/_shared/approval.mjs";
-import { marksOf } from "../../skills/_shared/bound-question.mjs";
 import { acceptCommand } from "../../src/accept.ts";
 import { envelopeSchema } from "../../src/contract.ts";
 import { validate } from "./json-schema.ts";
 import { odin, S1 } from "./next-fixtures.mjs";
-import { onYesTo } from "./said-yes.mjs";
+import { answerTo, onYesTo } from "./said-yes.mjs";
 import { git, gitDirOf, put } from "./status.mjs";
 
 export const EVIDENCE = ".odin/evidence/features/alpha/slices/01-s1";
@@ -74,11 +73,15 @@ export const answer = (
 			session_id: session,
 			worktree,
 			questions,
-			...marksOf([{ question }], questions),
 		}),
 	);
 };
 
-/** The developer's yes in the window at `dir` to slice s1 of alpha at `commit`. */
-export const yesTo = (dir, commit) =>
-	answer(dir, `Accept alpha/01-s1 at ${commit}?`, "Accept");
+/** The developer's yes in the window at `dir` to the question that Odin prints for slice s1
+    of alpha at `commit`; `given` as answerTo takes it. */
+export const yesTo = (dir, commit, given) => {
+	const args = ["accept", "--check", S1, "--commit", commit];
+	const { data, summary } = odin(dir, args).envelope;
+	expect(data?.question, summary).toBeTruthy();
+	answerTo(dir, data.question, "1. Accept", given);
+};

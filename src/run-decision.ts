@@ -68,7 +68,7 @@ import {
 	ruleChoice,
 } from "./night-notes.ts";
 import type { AbsPath } from "./packet-types.ts";
-import { lateText, putAnswer, readAnswerOf, takeAnswer } from "./run-answer.ts";
+import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
 import {
 	askedAbout,
 	coversText,
@@ -1020,7 +1020,7 @@ export const keepDecision = (
 	};
 	dropIdPanels(owner, id, who);
 	if (realPosix(owner.gitDir) !== realPosix(from.gitDir)) {
-		takeAnswer(from, last, id);
+		dropAnswer(from, last);
 		dropIdPanels(from, id, who);
 	}
 	const earlier = before ?? replacedBy(last, id);
@@ -1051,8 +1051,7 @@ type Kept = Found & {
 
 /** The other answer to `id` that the hook put `last` in the place of, or null. */
 const replacedBy = ({ before }: LastAnswer, id: string): string | null =>
-	chainOf(before).find(({ decision }) => decision?.id === id)?.questions[0]
-		?.answer ?? null;
+	before?.decision?.id === id ? (before.questions[0]?.answer ?? null) : null;
 
 /** The kept decision that `old`, the answer that `kept` takes the place of, is or carries,
     and that is about something else than `kept`; undefined for none. */

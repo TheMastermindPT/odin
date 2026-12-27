@@ -239,12 +239,9 @@ describe("the contract changes while a question waits", () => {
 		() => {
 			const w = toBuild();
 			const accepted = () => recordAcceptance(`${w.main}/${S1}`, "HEAD", w.dir);
+			// The question that Odin prints for the contract of now.
 			const question = () =>
-				ask(
-					`Accept alpha/01-s1 at ${git(w.dir, "rev-parse", "HEAD")}?`,
-					"Accept",
-					"Request changes",
-				);
+				`ODIN-QUESTION ${JSON.stringify({ questions: [accepted().question] })}`;
 			run(
 				w,
 				[],
@@ -255,12 +252,12 @@ describe("the contract changes while a question waits", () => {
 				],
 			);
 			approve(w, "It works twice.");
-			run(w, ["--answer=Accept"], turn(w, 2, question()));
+			run(w, ["--answer=1. Accept"], turn(w, 2, question()));
 			expect(accepted()).toMatchObject({
 				decision: "refused",
-				reason: expect.stringMatching(/approved after .* was asked/),
+				question: { header: expect.stringMatching(/\.q$/) },
 			});
-			run(w, ["--answer=Accept"], turn(w, 3));
+			run(w, ["--answer=1. Accept"], turn(w, 3));
 			expect(accepted().decision).toBe("recorded");
 		},
 		TIMEOUT,

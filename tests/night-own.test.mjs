@@ -22,6 +22,7 @@ import {
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { nightOff, nightOn } from "./helpers/run-window.mjs";
+import { answerTo } from "./helpers/said-yes.mjs";
 import {
 	commonDirOf,
 	gitDirOf,
@@ -206,11 +207,11 @@ describe("a yes of the developer is recorded", () => {
 	);
 
 	it(
-		"by day, on the answer to the session's own question that names it",
+		"by day, on the answer to the question that Odin prints",
 		() => {
 			const w = proven();
 			nightOff(w.dir);
-			answer(w.dir, "Approve alpha/02-s2?", "Approve");
+			answerTo(w.dir, approve(w).envelope.data.question, "1. Approve");
 			expect(approve(w).envelope.data.decision).toBe("recorded");
 			yesTo(w.dir, w.Y);
 			expect(accept(w).envelope.data.decision).toBe("recorded");

@@ -16,7 +16,7 @@
 // so it is dropped there once it is kept here (dropAnswerTo).
 //
 // Importable: answerRecord, keepAnswer, withdrawAnswer, readAnswerOf, putAnswer, dropAnswer,
-// takeAnswer, dropAnswerTo, isAnswerTo, lateText, CHANGED_NOTE, Kept.
+// dropAnswerTo, isAnswerTo, lateText, CHANGED_NOTE, Kept.
 
 import { createHash } from "node:crypto";
 import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -26,8 +26,9 @@ import {
 	type LastAnswer,
 	readLastAnswer,
 } from "../skills/_shared/approval.mjs";
-import { marksOf } from "../skills/_shared/bound-question.mjs";
-import { chained, chainOf, withKept } from "../skills/_shared/kept-answer.mjs";
+import { withKept } from "../skills/_shared/kept-answer.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import { forgetNoes, keepAnswers } from "../skills/_shared/said-answers.mjs";
 import { listOf } from "./run-question.ts";
 import { plain } from "./run-show.ts";
 import type { Repo } from "./status-git.ts";
@@ -47,13 +48,11 @@ type Given = {
 };
 
 /** An answer as it is kept: when it was given, when its question was asked (acceptance.mjs
-    looks at that), and per question the label or `other`, with what it named
-    (skills/_shared/bound-question.mjs). */
+    looks at that), and per question the label or `other`. */
 export type Kept = {
 	readonly at: string;
 	readonly question_at: string | null;
 	readonly questions: LastAnswer["questions"];
-	readonly marks?: NonNullable<LastAnswer["marks"]>;
 };
 
 type Asked = { readonly [field: string]: unknown };
@@ -116,12 +115,10 @@ export const answerRecord = (given: Given): Kept => {
 	const { asked, askedAt, answer, now } = given;
 	const questions = listOf(asked) ?? [{ question: asked }];
 	const read = readAnswer(answer, questions);
-	const kept = questions.map((question) => recordOf(question, read));
 	return {
 		at: new Date(now).toISOString(),
 		question_at: askedAt,
-		questions: kept,
-		...marksOf(questions, kept),
+		questions: questions.map((question) => recordOf(question, read)),
 	};
 };
 
@@ -158,37 +155,8 @@ export const dropAnswer = (
 ): void => {
 	const { last } = readAnswerOf(repo);
 	if (last?.at !== gone.at || last.session_id !== gone.session_id) return;
-	putOrDrop(repo, last.before);
-};
-
-const putOrDrop = (
-	repo: Pick<Repo, "gitDir">,
-	last: LastAnswer | undefined,
-): void => {
-	if (last === undefined) rmSync(fileOf(repo), { force: true });
-	else putAnswer(repo, last);
-};
-
-/** Takes the answer to the decision `id` out of `last`, the human answer of `repo`'s
-    worktree. What the same panel said of something that it names stays: without that no, an
-    earlier yes would count again. */
-export const takeAnswer = (
-	repo: Pick<Repo, "gitDir">,
-	last: LastAnswer,
-	id: string,
-): void => {
-	const { questions, marks = [] } = last;
-	const kept = questions.flatMap((question, i) => {
-		const mark = marks[i] ?? null;
-		return mark === null || question.header === id ? [] : [{ question, mark }];
-	});
-	if (kept.length === 0) dropAnswer(repo, last);
-	else
-		putAnswer(repo, {
-			...last,
-			questions: kept.map(({ question }) => question),
-			marks: kept.map(({ mark }) => mark),
-		});
+	if (last.before === undefined) rmSync(fileOf(repo), { force: true });
+	else putAnswer(repo, last.before);
 };
 
 /** Whether `questions`, as a hook keeps them, are all among the questions `asked`. A
@@ -208,15 +176,17 @@ export const isAnswerTo = (
 	);
 };
 
-/** Removes the human answers of `repo`'s worktree that are to the questions `asked`, also
-    one that a later answer carries. */
+/** Removes the human answer of `repo`'s worktree when it is to the questions `asked`. */
 export const dropAnswerTo = (
-	repo: Pick<Repo, "gitDir">,
+	repo: Pick<Repo, "gitDir"> & Partial<Pick<Repo, "commonDir" | "root">>,
 	asked: string,
 ): void => {
-	const chain = chainOf(readAnswerOf(repo).last);
-	const left = chain.filter(({ questions }) => !isAnswerTo(questions, asked));
-	if (left.length < chain.length) putOrDrop(repo, chained(left));
+	const { last } = readAnswerOf(repo);
+	if (last !== undefined && isAnswerTo(last.questions, asked))
+		dropAnswer(repo, last);
+	const { commonDir, root } = repo;
+	if (commonDir !== undefined && root !== undefined)
+		forgetNoes(commonDir, realPosix(root), (no) => isAnswerTo([no], asked));
 };
 
 /** Why the answer `last` does not count any more: when it was given. */
@@ -235,9 +205,19 @@ const isNewer = (file: string, { at }: Kept): boolean => {
 export const withdrawAnswer = (repo: Repo, id: string, { at }: Kept): void =>
 	dropAnswer(repo, { at, session_id: id });
 
-/** Writes the answer that the session `id` got. A decision kept there goes on with it
-    (skills/_shared/kept-answer.mjs). */
-export const keepAnswer = (repo: Repo, id: string, kept: Kept): void => {
+/** Writes the answer that the session `id` got to the questions `asked`. A decision kept there
+    goes on with it (skills/_shared/kept-answer.mjs). What it says to a question of Odin's is
+    kept for good (skills/_shared/said-answers.mjs). */
+export const keepAnswer = (
+	repo: Repo,
+	id: string,
+	kept: Kept,
+	asked: string | null,
+): void => {
+	const who = { at: kept.at, session_id: id, worktree: realPosix(repo.root) };
+	const given = kept.questions.map(({ answer }) => answer);
+	const questions = asked === null ? [] : (listOf(asked) ?? []);
+	keepAnswers(repo.commonDir, who, questions, given);
 	if (isNewer(fileOf(repo), kept)) return;
 	const own = { ...kept, session_id: id, worktree: repo.root };
 	putAnswer(repo, withKept(own, readAnswerOf(repo).last));
