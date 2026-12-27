@@ -57,6 +57,15 @@ const askAgain = () =>
 		? "end this step and say why, so that odin run asks the developer again"
 		: "start odin run and ask what it asks";
 
+/** That the newest answer in `worktree` is to the decision `id` of `odin run`, which has not
+    got it, and the way on. */
+const pendingNote = (id, worktree) => {
+	const start = `the last human answer in ${worktree} is to the decision ${id} of odin run, which has not got it yet`;
+	return process.env.ODIN_RUN === "1"
+		? `${start}: ${askAgain()}`
+		: `${start}: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, ${askAgain()}`;
+};
+
 /** Why nothing may be recorded on the kept answer `last`, or null when it is the yes to
     just this: the approval of `artifact`, or with `kind` "accept" the acceptance of a
     commit, for which `isIn(commits)` says whether one of `commits` holds it. */
@@ -96,8 +105,13 @@ const NOT_PICKED =
     it. A yes to another text, commit or note says nothing. */
 export const saidOf = (answer, about) => {
 	const start = `the answer of ${answer.at} in ${answer.worktree}`;
-	if (answer.items === null)
-		return { note: `${start} ${NO_TO_SOMETHING}`, isAsked: true };
+	if (answer.items === null) {
+		const { header, worktree } = answer;
+		const note = isDecisionId(header)
+			? pendingNote(header, worktree)
+			: `${start} ${NO_TO_SOMETHING}`;
+		return { note, isAsked: true };
+	}
 	const own = nameOf(about.artifact);
 	const item = answer.items.find(({ name }) => name === own);
 	if (item === undefined) return null;
@@ -119,13 +133,7 @@ export const rawNote = (last) => {
 	const pending = answeredIn(last).find(
 		({ header, answer }) => isDecisionId(header) && !isStepChoice(answer),
 	);
-	if (pending !== undefined) {
-		const id = pending.header;
-		const start = `the last human answer in ${last.worktree} is to the decision ${id} of odin run, which has not got it yet`;
-		return process.env.ODIN_RUN === "1"
-			? `${start}: ${askAgain()}`
-			: `${start}: give it with odin run --answer-to=${id} --answer="<label>" first, then record it again. When odin run says that no decision has that id now, ${askAgain()}`;
-	}
+	if (pending !== undefined) return pendingNote(pending.header, last.worktree);
 	// What was said to Odin's own question, saidOf knows, and of which file.
 	const others = last.questions.filter(({ header }) => !isQuestionId(header));
 	return isRequestForChanges({ questions: others })
