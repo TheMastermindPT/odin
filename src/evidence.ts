@@ -224,7 +224,7 @@ const evidence = (range: Range, options: Options) => {
 	const danger = dangerOf(paths, surface.seen);
 	const unseen = unseenWhy(danger);
 	const feature = featureOf(slices);
-	const { gaps, untold } = acceptedIn(range, options.feature ?? feature);
+	const gaps = acceptedIn(range, options.feature ?? feature);
 	const card = buildCard({
 		range,
 		feature,
@@ -240,7 +240,6 @@ const evidence = (range: Range, options: Options) => {
 		notes: [
 			...pre.notes,
 			...reviews.notes,
-			...untold,
 			...notes,
 			...surface.notes,
 			...(unseen === null ? [] : [`danger: surface unseen: ${unseen}`]),

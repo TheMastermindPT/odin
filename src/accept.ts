@@ -58,6 +58,7 @@ import {
 	waiverQuestion,
 } from "./accept-gate.ts";
 import { checkedAll, type Judged } from "./accept-several.ts";
+import { bothGaps } from "./accepted-gaps.ts";
 import { PROVENANCE, QUESTION } from "./approve.ts";
 import { parseCall } from "./args.ts";
 import { fillContext } from "./call-context.ts";
@@ -327,10 +328,7 @@ const gapOf = (
 	now: Unproven | undefined,
 ): Unproven | undefined => {
 	if (kept === undefined || now === undefined) return now ?? kept;
-	return {
-		proofs: [...new Set([...kept.proofs, ...now.proofs])],
-		reason: [...new Set([kept.reason, now.reason])].join("; "),
-	};
+	return bothGaps(kept, now);
 };
 
 /** The decision once the proofs are read: refused, ready, or recorded. */
