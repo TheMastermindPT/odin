@@ -38,10 +38,12 @@ const proofLines = (
 	return readdirSync(folder)
 		.filter((name) => name.endsWith(".jsonl"))
 		.sort()
-		.flatMap((name) => [
-			name,
-			...readFileSync(join(folder, name), "utf-8").split("\n").filter(isOwn),
-		]);
+		.flatMap((name) =>
+			readFileSync(join(folder, name), "utf-8")
+				.split("\n")
+				.filter(isOwn)
+				.map((line) => `${name} ${line}`),
+		);
 };
 
 type Slice = {
@@ -61,26 +63,24 @@ const orNull = <T>(read: () => T): T | null => {
 	}
 };
 
-/** The names and words kept for `slice`, else those that `judge` gives, then kept. */
-export const gapCache = <T>(slice: Slice, judge: () => T): T => {
+/** The answer kept for `slice`, else the one that `judge` gives, then kept. Null, and
+    nothing is judged or kept, for a slice that no proof line is of. */
+export const gapCache = <T>(slice: Slice, judge: () => T | null): T | null => {
 	const { commonDir, feature, id, contracts, about } = slice;
+	const lines = orNull(() => proofLines(commonDir, feature, contracts));
+	if (lines?.length === 0) return null;
 	const file = join(
 		commonDir,
 		"odin",
 		"accepted-gaps",
 		`${feature}-${id}.json`,
 	);
-	const key = orNull(() =>
-		createHash("sha256")
-			.update(
-				JSON.stringify([
-					pluginVersion(),
-					about,
-					proofLines(commonDir, feature, contracts),
-				]),
-			)
-			.digest("hex"),
-	);
+	const key =
+		lines === null
+			? null
+			: createHash("sha256")
+					.update(JSON.stringify([pluginVersion(), about, lines]))
+					.digest("hex");
 	const kept = orNull(() => JSON.parse(readFileSync(file, "utf-8")));
 	if (key !== null && kept?.key === key) return kept.gap;
 	const gap = judge();

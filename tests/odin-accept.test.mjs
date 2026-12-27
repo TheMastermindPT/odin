@@ -225,6 +225,7 @@ describe("odin accept: recording", () => {
 				build_branch: "main",
 				recorded_at: envelope.data.recorded_at,
 				provenance: envelope.data.provenance,
+				proofs_checked: true,
 			});
 		},
 		TIMEOUT,
