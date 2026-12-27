@@ -16,6 +16,9 @@ export type AcceptanceRecord = {
 	readonly provenance_note?: string;
 	/** What the developer knowingly accepted without; absent when nothing. */
 	readonly unproven?: Unproven;
+	/** True when `odin accept` found every other proof on record; absent on a record from
+	    before it said so. */
+	readonly proofs_checked?: boolean;
 };
 
 /** The proofs an acceptance was given without, and why they could not be made. */
@@ -64,6 +67,8 @@ export declare const recordAcceptance: (
 		/** `<path:line>` where the acceptance is written; then no human answer is claimed. */
 		readonly evidence?: string | undefined;
 		readonly unproven?: Unproven | undefined;
+		/** True when the caller found every other proof on record. */
+		readonly checked?: boolean;
 		/** The human answer that the caller matched with the very question it asked: the
 		    record comes from this one, and no other is looked for. */
 		readonly answer?: LastAnswer | undefined;

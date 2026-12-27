@@ -4,8 +4,17 @@
 // judgement of `odin accept` on the proof record. It is told, never asked, nothing is said
 // of a contract with no line in the proof record, and the public card holds no written text.
 
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
+import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { readShards } from "../src/proof-show.ts";
 import {
 	approved,
@@ -23,12 +32,17 @@ import {
 	world,
 	writtenWorld,
 } from "./helpers/next-fixtures.mjs";
-import { temps } from "./helpers/status.mjs";
+import { commonDirOf, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 vi.mock("../src/proof-show.ts", async (original) => {
 	const real = await original();
 	return { ...real, readShards: vi.fn(real.readShards) };
+});
+// What makes the gate slow: it plans the proofs of a slice anew.
+vi.mock("../skills/_shared/slice-preflight.mjs", async (original) => {
+	const real = await original();
+	return { ...real, runPreflight: vi.fn(real.runPreflight) };
 });
 
 const TIMEOUT = scaled(120_000);
@@ -179,6 +193,83 @@ describe("an acceptance record that names none", () => {
 	);
 });
 
+describe("the gate judges a slice once", () => {
+	/** How often the gate planned the proofs of a slice while `act` ran. */
+	const plansIn = (act) => {
+		runPreflight.mockClear();
+		act();
+		return runPreflight.mock.calls.length;
+	};
+	const cacheOf = (dir) => join(commonDirOf(dir), "odin", "accepted-gaps");
+	/** s1 accepted by a record from before the gate, B2 without a run. */
+	const old = () => {
+		const w = world(temp());
+		preflightAt(w.dir, w.Y, "acceptable", { base: w.X });
+		redAt(w.dir, w.Y, "B1", { base: w.X });
+		return accepted(w);
+	};
+	const GAP = / with 1 proof not on record: parse-v1 B2: no red /;
+
+	it(
+		"when it let the acceptance through, the record says so and it is not asked again",
+		() => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, { base: w.X });
+			const { envelope } = odin(w.dir, ["accept", S1, "--commit", w.Y]);
+			expect(envelope.data.decision).toBe("recorded");
+			const kept = JSON.parse(readFileSync(envelope.data.record, "utf-8"));
+			expect(kept.proofs_checked).toBe(true);
+			review(w.dir, "r", { branch: "feat/s1", commit: w.Y });
+			expect(
+				plansIn(() => {
+					expect(slicesLine(w.dir)).toMatch(/accepted @ [0-9a-f]{7}$/);
+					expect(nextSays(w.dir)).toEqual([]);
+				}),
+			).toBe(0);
+			expect(existsSync(cacheOf(w.dir))).toBe(false);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"of an older record its answer is kept, until a proof of that slice comes",
+		() => {
+			const w = old();
+			const says = () => expect(slicesLine(w.dir)).toMatch(GAP);
+			expect(plansIn(says)).toBeGreaterThan(0);
+			expect(plansIn(says)).toBe(0);
+			expect(plansIn(() => expect(nextSays(w.dir)).toHaveLength(1))).toBe(0);
+			redAt(w.dir, w.Y, "B2", { base: w.X, slice: "other-v1" });
+			expect(plansIn(says)).toBe(0);
+			redAt(w.dir, w.Y, "B2", { base: w.X });
+			const isQuiet = () => saysNothing(w);
+			expect(plansIn(isQuiet)).toBeGreaterThan(0);
+			expect(plansIn(isQuiet)).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an answer that cannot be read or kept is no error: it judges again",
+		() => {
+			const w = old();
+			const says = () => expect(slicesLine(w.dir)).toMatch(GAP);
+			says();
+			for (const name of readdirSync(cacheOf(w.dir)))
+				writeFileSync(join(cacheOf(w.dir), name), "{torn");
+			expect(plansIn(says)).toBeGreaterThan(0);
+			expect(plansIn(says)).toBe(0);
+			rmSync(cacheOf(w.dir), { recursive: true });
+			writeFileSync(cacheOf(w.dir), "a file where the folder goes");
+			expect(plansIn(says)).toBeGreaterThan(0);
+			expect(odin(w.dir, ["status"]).envelope.diagnostics.join()).not.toContain(
+				"cannot tell which",
+			);
+		},
+		TIMEOUT,
+	);
+});
+
 describe("status, next and the card judge as the gate of odin accept", () => {
 	const PY = "tests/test_a.py";
 	const method = (cls, name) =>
@@ -242,10 +333,31 @@ describe("status, next and the card judge as the gate of odin accept", () => {
 			of: [BARE, ONE, ["TestSum::test_old"]],
 			count: 1,
 		},
+		{
+			form: "two classes with a method of the name, one proven",
+			of: [BARE, ONE + method("TestList", "test_adds"), ["TestSum::test_adds"]],
+			count: 1,
+		},
 	])(
 		"$form",
 		({ of, count }) => {
 			agrees(python(...of), count);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"two titles that begin with the behaviour, one proven",
+		() => {
+			const w = world(temp());
+			w.Y = commit(
+				w.dir,
+				"tests/a.test.mjs",
+				'it("B1: adds", () => {});\nit("B1: adds negatives", () => {});\nit("B2: subtracts", () => {});\n',
+				"s1",
+			);
+			passedAt(w.dir, w.Y, { base: w.X });
+			agrees(accepted(w), 1);
 		},
 		TIMEOUT,
 	);

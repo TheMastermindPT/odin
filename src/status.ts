@@ -27,7 +27,8 @@
 // line, first on the card, appear only while it is on, something is postponed, or its
 // files cannot be read.
 //
-// It writes nothing: no file, no index refresh (every git call `--no-optional-locks`),
+// It writes nothing, but for what it keeps to be fast in the git folder (gap-cache.ts):
+// no file, no index refresh (every git call `--no-optional-locks`),
 // no approval stamp (inspectApproval, never checkApproval or recordApproval). It is a
 // report, never a gate: ok is always exit 0, a `reconcile` next step (something broken
 // or contradictory) included; a cwd in no repository, any argument (but one `<slice>`

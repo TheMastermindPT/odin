@@ -322,6 +322,7 @@ const decided = (
 		recordAcceptance(sliceFile, commit, cwd, {
 			evidence,
 			...waived,
+			checked: true,
 			unproven: gapOf(place.kept, waived?.unproven),
 		}),
 	);

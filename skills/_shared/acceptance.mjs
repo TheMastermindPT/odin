@@ -7,7 +7,7 @@
 // folder (approval-copies.mjs approvedCopyDir, where its approved copies are), never
 // overwritten:
 //   { commit, contract_hash, build_branch, recorded_at, provenance[, provenance_note]
-//     [, unproven] }
+//     [, unproven][, proofs_checked] }
 // `commit` is the full id accepted, `contract_hash` the content_hash of the approved copy
 // that governed then, `build_branch` the local branch that held the commit then (the
 // slice's `build_branch:`, which must be one, else the checked-out branch, else the only one that has it;
@@ -16,7 +16,8 @@
 // later from written evidence (`--evidence <path:line>`) has no provenance and says where
 // the developer's acceptance is written. `unproven` is `{ proofs, reason }`, the proofs the
 // developer knowingly accepted without and why they could not be made; a record without it
-// says nothing about proofs (those before `odin accept` asked for them have none).
+// says nothing about proofs (those before `odin accept` asked for them have none), unless
+// `proofs_checked` is true: `odin accept` then found every other proof on record.
 //
 // A record that cannot be read, has another shape, or ties with another throws: it is
 // broken, never read as no record (degrade-distinguishes-broken).
@@ -373,14 +374,15 @@ export const planAcceptance = (artifact, rev, root = process.cwd()) => {
     the contract was approved between the developer's last question and its answer
     (isApprovedBetween), or that answer, given through `odin run`, was about commits that
     do not hold this one, or was not given to it yet (answer-scope.mjs); it throws as planAcceptance does. `root` is the caller's folder; `options` holds `evidence` (originOf),
-    `unproven` (what the developer accepted without, `{ proofs, reason }`), `answer` (the
+    `unproven` (what the developer accepted without, `{ proofs, reason }`), `checked` (true
+    when the caller found every other proof on record), `answer` (the
     human answer to the question that asked for that) and, for tests, provenanceFor's
     clock. */
 export const recordAcceptance = (
 	artifact,
 	rev,
 	root = process.cwd(),
-	{ unproven, ...options } = {},
+	{ unproven, checked = false, ...options } = {},
 ) => {
 	const plan = planAcceptance(artifact, rev, root);
 	if (plan.decision === "refused") return plan;
@@ -404,6 +406,7 @@ export const recordAcceptance = (
 		provenance,
 		...(provenance === null ? { provenance_note: note } : {}),
 		...(unproven === undefined ? {} : { unproven }),
+		...(checked ? { proofs_checked: true } : {}),
 	};
 	const path = join(
 		approvedCopyDir(artifact),

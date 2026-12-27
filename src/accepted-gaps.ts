@@ -1,11 +1,12 @@
 // accepted-gaps.ts: the proofs that an accepted slice stands without, for `odin status`,
 // `odin next` once the slices are done and the Evidence Card: how many and which.
-//   - The acceptance record says it itself (`unproven`: the proofs and the reason) when the
-//     developer accepted them as missing.
-//   - A record without that says nothing, as those from before `odin accept` asked for the
-//     proofs. Then the gate of `odin accept` (next-state.ts missingOf) judges the slice's
-//     own contracts at the accepted commit again, so the two never disagree. Its fix rounds
-//     are not asked for: the reviews tell of those.
+//   - `odin accept` lets no slice through without its proofs, or without the developer's
+//     yes to the gap. So its record says it itself: `unproven` names the proofs and the
+//     reason, and `proofs_checked` alone means that nothing is missing.
+//   - A record with neither is from before that. The gate of `odin accept` (next-state.ts
+//     missingOf) then judges the slice's own contracts at the accepted commit, so the two
+//     never disagree. That takes seconds, so its answer is kept (gap-cache.ts). The fix
+//     rounds are not asked for: the reviews tell of those.
 // A contract with no line at all in the proof record is from before there was one, and tells
 // nothing. It is told and never asked again: the developer accepted the slice. So the
 // record is read apart from the caller's own reads, whose notes and questions stay as they
@@ -15,28 +16,21 @@
 // Importable: unprovenText, acceptedGaps, acceptedLine, cardLine.
 
 import { readFileSync } from "node:fs";
-import type { Unproven } from "../skills/_shared/acceptance.mjs";
-import {
-	type ContractBehavior,
-	type ContractTest,
-	parseTestContract,
-} from "../skills/_shared/test-contract.mjs";
+import { join } from "node:path";
+import { acceptancesOf, type Unproven } from "../skills/_shared/acceptance.mjs";
+import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { isSettled } from "./acceptance-state.ts";
+import { gapCache } from "./gap-cache.ts";
 import { readNext } from "./next-read.ts";
-import { type Built, type Missing, missingOf } from "./next-state.ts";
-import { isWrittenAs } from "./proof-log.ts";
-import type { Run } from "./proof-read.ts";
+import { type Missing, missingOf } from "./next-state.ts";
 import { SliceGate } from "./slice-gate.ts";
-import { PASSED } from "./slice-passed.ts";
 import type { FeatureView } from "./status-artifacts.ts";
 import type { StatusRead } from "./status-read.ts";
 
-/** A slice, the proofs it was accepted without, and the whole of it in words. */
-type Gap = {
-	readonly id: string;
-	readonly proofs: readonly string[];
-	readonly text: string;
-};
+/** The proofs a slice was accepted without, and the whole of it in words. */
+type Missed = { readonly proofs: readonly string[]; readonly text: string };
+
+type Gap = Missed & { readonly id: string };
 
 const counted = (n: number): string => `${n} proof${n === 1 ? "" : "s"}`;
 
@@ -64,40 +58,57 @@ const missingAt = (gate: SliceGate, i: number, commit: string): Missing[] => {
 				r.preflightsOf(name).length > 0 || r.sliceLook.rows(built).length > 0
 			);
 		})
-		.filter((built) => !isPlainlyProven(gate, built))
 		.flatMap((built) => missingOf(r.sliceLook, built));
 };
 
-/** Whether the record itself shows every proof of `built`: a preflight that passed and left
-    nothing open, no run that failed, and a proven run of each test that a Test line names,
-    or of each behaviour that has none. Then the gate, which plans the slice's proofs anew
-    and takes seconds, is not asked; in any doubt it is, so no proven slice is ever called
-    unproven. A second test of the same name that never ran is not seen this way. */
-const isPlainlyProven = ({ r }: SliceGate, built: Built): boolean => {
-	const line = r.sliceLook.preflight(built);
-	const isWhole = PASSED.has(line?.verdict ?? "") && line?.unread?.length === 0;
-	const runs = r.sliceLook.runs(built);
-	if (!isWhole || runs.some(({ state }) => state !== "proven")) return false;
-	return parseTestContract(readFileSync(built.abs, "utf-8"), built.contract)
-		.behaviors.filter(({ pin, refactorPin }) => !pin || refactorPin)
-		.every((one) => hasRuns(runs, one));
+/** What the gate misses, in words; null when nothing. */
+const judgedGap = (
+	gate: SliceGate,
+	i: number,
+	commit: string,
+): Missed | null => {
+	const missing = missingAt(gate, i, commit);
+	return missing.length === 0
+		? null
+		: {
+				proofs: missing.map(({ name }) => name),
+				text: `with ${counted(missing.length)} not on record: ${missing.map(saidOf).join("; ")}`,
+			};
 };
 
-/** Whether `runs` hold one of each test of the behaviour. */
-const hasRuns = (
-	runs: readonly Run[],
-	{ id, tests, refactorPin }: ContractBehavior,
-): boolean => {
-	const kind = refactorPin ? "pin" : "red";
-	const own = runs.filter((run) => run.kind === kind);
-	if (tests.length === 0) return own.some((run) => run.behaviour === id);
-	// The gate asks for the file as the contract writes it.
-	const isRunOf = (test: ContractTest, run: Run): boolean =>
-		run.test.startsWith(`${test.path}::`) && isWrittenAs(run.test, test);
-	return tests.every((test) => own.some((run) => isRunOf(test, run)));
+/** A slice whose record may be from before the gate, judged once. */
+const olderGap = (
+	{ home, repo }: StatusRead,
+	{ slug, slices }: FeatureView,
+	i: number,
+	gate: () => SliceGate,
+): Missed | null => {
+	const { file = "", id = "" } = slices[i] ?? {};
+	const abs = join(home, file);
+	const { latest } = acceptancesOf(abs);
+	if (latest === null || latest.proofs_checked === true) return null;
+	const { commit, contract_hash } = latest;
+	const text = readFileSync(abs, "utf-8");
+	// The base of the slice is where those before it end.
+	const before = slices.slice(0, i).map((one) => one.acceptance?.commit);
+	return gapCache(
+		{
+			commonDir: repo.commonDir,
+			feature: slug,
+			id,
+			contracts: contractSections(text).map((one) => one.id),
+			about: [commit, contract_hash, text, before],
+		},
+		() => judgedGap(gate(), i, commit),
+	);
 };
 
-const gapOf = (gate: () => SliceGate, feature: FeatureView, i: number) => {
+const gapOf = (
+	read: StatusRead,
+	feature: FeatureView,
+	i: number,
+	gate: () => SliceGate,
+): Missed | null => {
 	const { acceptance } = feature.slices[i] ?? {};
 	if (acceptance === undefined) return null;
 	if ("unproven" in acceptance && acceptance.unproven !== undefined) {
@@ -105,13 +116,8 @@ const gapOf = (gate: () => SliceGate, feature: FeatureView, i: number) => {
 		return { proofs: unproven.proofs, text: unprovenText(unproven) };
 	}
 	// Of a settled one the history that the gate reads may be gone.
-	if (acceptance.state !== "accepted" || isSettled(acceptance)) return null;
-	const missing = missingAt(gate(), i, acceptance.commit);
-	if (missing.length === 0) return null;
-	return {
-		proofs: missing.map(({ name }) => name),
-		text: `with ${counted(missing.length)} not on record: ${missing.map(saidOf).join("; ")}`,
-	};
+	const isOver = acceptance.state !== "accepted" || isSettled(acceptance);
+	return isOver ? null : olderGap(read, feature, i, gate);
 };
 
 /** What each accepted slice of `feature`, as `read` shows it, stands without (see the
@@ -133,7 +139,7 @@ export const acceptedGaps = (
 	};
 	for (const [i, { id }] of feature.slices.entries()) {
 		try {
-			const gap = gapOf(gate, feature, i);
+			const gap = gapOf(read, feature, i, gate);
 			if (gap !== null) gaps.push({ id, ...gap });
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);
