@@ -6,7 +6,13 @@
 
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	existsSync,
+	readdirSync,
+	readFileSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -209,12 +215,20 @@ describe("an acceptance is recorded only on a yes to Odin's own question", () =>
 	);
 
 	it.each([
-		["translated", ["1. Aceitar", "2. Pedir mudanças"], "1. Aceitar", true],
-		["without numbers", ["Aceitar", "Pedir mudanças"], "Aceitar", true],
+		["translated", ["1. Bavo", "2. Zumi kelo"], "1. Bavo", true],
+		["without numbers", ["Accept", "Request changes"], "Accept", true],
+		["translated, the no", ["1. Bavo", "2. Zumi kelo"], "2. Zumi kelo", false],
+		["translated without numbers", ["Bavo", "Zumi kelo"], "Bavo", false],
 		[
-			"translated, the no",
-			["Aceitar", "Pedir mudanças"],
-			"Pedir mudanças",
+			"translated without numbers in another order",
+			["Zumi kelo", "Bavo"],
+			"Zumi kelo",
+			false,
+		],
+		[
+			"with a number on the yes only",
+			["1. Bavo", "Zumi kelo"],
+			"1. Bavo",
 			false,
 		],
 		[
@@ -254,13 +268,13 @@ describe("an acceptance is recorded only on a yes to Odin's own question", () =>
 			false,
 		],
 	])(
-		"Odin's question %s: the place of the option decides",
+		"Odin's question %s: the number or Odin's own word of each option decides",
 		(_, labels, picked, isYes) => {
 			const w = proven();
 			const question = refused(w, acceptS1(w));
 			const shown = (one) => ({
 				...one,
-				question: "Aceitas o resultado?",
+				question: "Bavo ti?",
 				options: labels.map((label) => ({ label })),
 			});
 			answered(w.main, "window", panelOf(question, shown), picked);
@@ -391,6 +405,31 @@ describe("a no is never lost", () => {
 			refused(w, acceptS1(w));
 			answered(w.dir, "window", panelOf(question), "1. Accept");
 			expect(isRecorded(acceptS1(w))).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["gone", (file) => rmSync(file)],
+		["no JSON", (file) => writeFileSync(file, "{")],
+		["JSON of something else", (file) => writeFileSync(file, "{}")],
+	])(
+		"a no to a question of Odin's whose file is %s: asked again, and the yes before does not count",
+		(_, spoil) => {
+			for (const label of ["2. Request changes", "2. Zumi kelo"]) {
+				const w = proven();
+				const asked = saidYes(w);
+				spoil(`${commonDirOf(w.main)}/odin/questions/${asked.header}.json`);
+				const shown = (one) => ({
+					...one,
+					options: ["1. Accept", label].map((own) => ({ label: own })),
+				});
+				answered(w.dir, "window", panelOf(asked, shown), label);
+				const again = refused(w, acceptS1(w));
+				expect(again, label).toEqual(asked);
+				answered(w.dir, "window", panelOf(again), "1. Accept");
+				expect(isRecorded(acceptS1(w)), label).toBe(true);
+			}
 		},
 		TIMEOUT,
 	);

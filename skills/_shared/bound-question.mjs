@@ -13,7 +13,6 @@
 
 import { createHash, randomUUID } from "node:crypto";
 import {
-	existsSync,
 	mkdirSync,
 	readdirSync,
 	readFileSync,
@@ -161,10 +160,17 @@ export const printed = (commonDir, asked) => {
 	return asked.question;
 };
 
-/** What the question `id` covers, or null when Odin never printed it here. Throws when it
-    cannot be read. */
+/** What the question `id` covers, or null when nothing here says it: Odin never printed it, or
+    its file is gone or damaged. An answer to it is then none (said-answers.mjs). */
 export const questionAt = (commonDir, id) => {
-	const file = join(folderOf(commonDir), `${id}.json`);
-	if (!isQuestionId(id) || !existsSync(file)) return null;
-	return JSON.parse(readFileSync(file, "utf-8"));
+	if (!isQuestionId(id)) return null;
+	try {
+		const file = join(folderOf(commonDir), `${id}.json`);
+		const kept = JSON.parse(readFileSync(file, "utf-8"));
+		return Array.isArray(kept.items) && Array.isArray(kept.question.options)
+			? kept
+			: null;
+	} catch {
+		return null;
+	}
 };

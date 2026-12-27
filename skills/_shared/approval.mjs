@@ -85,7 +85,7 @@ import {
 	inspectApproval,
 	sidecarOf,
 } from "./approval-match.mjs";
-import { approveQuestion, printed } from "./bound-question.mjs";
+import { approveQuestion, isQuestionId, printed } from "./bound-question.mjs";
 import { cycleShardId } from "./cycles.mjs";
 import { isMain } from "./is-main.mjs";
 import { chainOf } from "./kept-answer.mjs";
@@ -458,9 +458,11 @@ const verdictOfSaid = (answer, about) => {
 };
 
 /** Whether `answer` may be about it: a no that does not say of what, only when it was given
-    near and is not to a decision of `odin run` that got it (then the kept one says it). */
+    near and is not to a decision of `odin run` that got it (then the kept one says it). A
+    question of Odin's may be asked in any window, also one whose file is gone. */
 const isOpen = ({ items, isNear, header }, answers) =>
 	items !== null ||
+	isQuestionId(header) ||
 	(isNear && !answers.some(({ last }) => last?.decision?.id === header));
 
 /** Whether the window's answer `last` is one that `odin run` kept since: the same one, still

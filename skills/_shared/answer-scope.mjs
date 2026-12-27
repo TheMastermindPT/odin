@@ -97,7 +97,16 @@ const NO_TO_THIS =
 const NO_TO_SOMETHING =
 	"asks for changes and does not say of which file: when it was not about this one, ask the question given here";
 const NOT_PICKED =
-	"was no option of the question: tell them that an option has to be picked, and ask the question given here as it is printed";
+	"was no option of the question as Odin printed it: tell them that an option has to be picked, and ask the question given here as it is printed, with the number of each option";
+const NOT_KNOWN =
+	"is to a question of Odin's whose file is gone or damaged, so nothing says what it was about: ask the question given here";
+
+/** The note for `answer` when nothing says what it was about. */
+const openNote = ({ at, worktree, header }) => {
+	if (isDecisionId(header)) return pendingNote(header, worktree);
+	const why = isQuestionId(header) ? NOT_KNOWN : NO_TO_SOMETHING;
+	return `the answer of ${at} in ${worktree} ${why}`;
+};
 
 /** What `answer` (said-answers.mjs) says of what is to be recorded (`about`): `{ isYes }`,
     `{ note, isAsked }` with why nothing may be recorded and whether the question is asked
@@ -105,13 +114,7 @@ const NOT_PICKED =
     it. A yes to another text, commit or note says nothing. */
 export const saidOf = (answer, about) => {
 	const start = `the answer of ${answer.at} in ${answer.worktree}`;
-	if (answer.items === null) {
-		const { header, worktree } = answer;
-		const note = isDecisionId(header)
-			? pendingNote(header, worktree)
-			: `${start} ${NO_TO_SOMETHING}`;
-		return { note, isAsked: true };
-	}
+	if (answer.items === null) return { note: openNote(answer), isAsked: true };
 	const own = nameOf(about.artifact);
 	const item = answer.items.find(({ name }) => name === own);
 	if (item === undefined) return null;

@@ -8,8 +8,9 @@
 //   no     the option after those, or "Request changes" in any question;
 //   typed  words of their own, an option that a session added, or a panel whose options are
 //          not Odin's in Odin's order. It is no answer: the question is asked again.
-// `items` is what the question covered, null for one that Odin did not write: such a no may be
-// to anything. No question is kept as text. The hook (hooks/record-cycle-event.mjs) and
+// `items` is what the question covered, null for one that Odin did not write, or whose file
+// (bound-question.mjs) is gone or damaged: such an answer may be a no to anything, so every
+// question is asked again. No question is kept as text. The hook (hooks/record-cycle-event.mjs) and
 // src/run-answer.ts write them, approval.mjs reads them.
 //
 // Importable: keepAnswers, answersIn, forgetNoes, SAID_WINDOW_MS.
@@ -18,7 +19,12 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { isChangesLabel } from "./answer-scope.mjs";
-import { dropOlder, questionAt, writeWhole } from "./bound-question.mjs";
+import {
+	dropOlder,
+	isQuestionId,
+	questionAt,
+	writeWhole,
+} from "./bound-question.mjs";
 
 /** How long such an answer counts. Its question says what it is about, so it does not get
     old in minutes; a day bounds what nobody remembers. */
@@ -39,31 +45,27 @@ const numberOf = (label) => {
 const bare = (label) =>
 	label.replace(/^\s*\d+\s*[.)]\s*/, "").replace(/ \(recommended\)$/i, "");
 
-/** Whether `label` may be Odin's option at the place `at` of `own`, translated or not: it has
-    no other number, is not another option of Odin's, and adds no condition to its own. */
+/** Whether `label` shows that it is Odin's option at the place `at` of `own`: by its number,
+    or without one by Odin's own word. A translated label needs the number, for its place alone
+    shows nothing. It is not another option of Odin's, and adds no condition to its own. */
 const isInPlace = (label, at, own) => {
 	const number = numberOf(label);
-	if (number !== null && number !== at + 1) return false;
 	const words = bare(label).toLowerCase();
 	const names = own.map((option) => bare(option).toLowerCase());
 	const named = names.indexOf(words);
-	if (named !== -1) return named === at;
-	return !names.some((name) =>
-		[",", ";", ":", " but "].some((next) => words.startsWith(name + next)),
+	if (named !== -1) return named === at && [null, at + 1].includes(number);
+	return (
+		number === at + 1 &&
+		!names.some((name) =>
+			[",", ";", ":", " but "].some((next) => words.startsWith(name + next)),
+		)
 	);
 };
 
-/** Whether `labels` begins with the options `own` in their order. With more than those, each
-    has to show its place by its number or by Odin's own word. */
+/** Whether `labels` begins with the options `own` in their order. */
 const isAsWritten = (labels, own) =>
 	labels.length >= own.length &&
-	own.every(
-		(option, at) =>
-			isInPlace(labels[at], at, own) &&
-			(labels.length === own.length ||
-				numberOf(labels[at]) !== null ||
-				bare(labels[at]) === bare(option)),
-	);
+	own.every((_, at) => isInPlace(labels[at], at, own));
 
 /** What was picked or typed as `given` for `asked`, one by one. */
 const picksIn = (asked, given) => {
@@ -108,8 +110,9 @@ const recordOf = (commonDir, asked, given) => {
 		const { kind, items } = kept;
 		return { ...shown, said: saidTo(kept, asked, picks), kind, items };
 	}
-	const isNo = picks.some(isChangesLabel);
-	return isNo ? { ...shown, said: "no", kind: null, items: null } : null;
+	const said = picks.some(isChangesLabel) ? "no" : "typed";
+	const isKept = said === "no" || isQuestionId(shown.header);
+	return isKept ? { ...shown, said, kind: null, items: null } : null;
 };
 
 /** Keeps the answers of a panel: `given[i]` is what was picked or typed for `questions[i]`.
