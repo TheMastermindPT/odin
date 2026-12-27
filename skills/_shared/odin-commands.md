@@ -178,7 +178,7 @@ is reported, never dropped. Name a new draft in the closing message.
 
 ## Slice Acceptance
 
-`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command in `run`, or in `settled_by` the place, from 0, of the one whose command makes it too), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and writes nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
+`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command in `run`, or in `settled_by` the place, from 0, of the one whose command makes it too), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and records nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. With or without `--check`, a question too long for the dialog is shortened and its whole list written to `<git-common-dir>/odin/unproven/`; exit 2 says what to repair when that cannot be written. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
 
 What an accepted slice stands without is said by `odin status` (in its `slices:` line), by
 `odin next` once the slices are done (`accepted: <slice> ...`): `without proof of <what>:
@@ -351,6 +351,10 @@ step for the work on this branch, with the record that decides it
 `data.night_lead`, there after a night only, says what the slice does and how to try it: begin
 the question with it. `data.decision_notes` lists what the proofs cannot settle: put each sentence, word for
 word, in the question that asks the developer to accept.
+Claude Code refuses a question that is too long, so keep every one under 1,600 characters.
+When the sentences do not fit, show them all in a message before the question, and say in
+the question how many it leaves out. A question of `odin run` that leaves some out names
+the command that lists them: run it and show the list before you ask.
 State `contract-invalid` comes before the approval of a feature's file: `odin approve
 record` would refuse one of its contracts, as `data.reason` says, so a session repairs it
 before anyone is asked. `odin status` and `odin board` say the same.
@@ -762,9 +766,11 @@ Every such choice is recorded with `odin night took --slice <id> --kind <product
 --what <text> --took <text> --instead <text>... --why <text> --undo <text> --rests-above <yes|no>`.
 The last says whether a slice built on this one would have to be done again if the choice were
 turned round (stored data, a name or rule other slices use, a promise across screens); left
-out, a product choice counts as `yes`. It is told in
+out, a choice of any kind counts as `yes`. It is told in
 `decision_notes` and in the question about its slice, with how many commits
-rest on it; `odin night choices` lists them all.
+rest on it; `odin night choices` lists them all. What the readers of a contract
+named as open, small ones too, stands there in their own lines, unless a recorded choice is
+clearly about the same.
 
 A question that such a session asks all the same gets those rules from `odin run`, not an
 answer. One that it puts aside, or asks again, stays open, and that feature stops. The run
@@ -803,7 +809,8 @@ all; the branch as it was stays as `trial/<feature>-<slice>.before` until that s
 accepted. Of trials that stand on each other the lowest comes first, its contract, then its
 result. `3. Drop the trial` deletes its branch and those of the trials on it, and gives the
 slices back to the feature's: never do that by hand. A branch with a commit that no session
-made stays, as `trial/<feature>-<slice>.kept`; the question names those commits first. A branch
+is known to have made (git told none of them so, as after `git commit --quiet`) stays, as
+`trial/<feature>-<slice>.kept`; the question names those commits first. A branch
 of old work that nothing uses is named in the slice's next question, with the command that
 deletes it: that one is the developer's to run. Then revise, or defer, its slice with `/odin:revise`.
 

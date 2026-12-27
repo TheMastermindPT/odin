@@ -28,9 +28,12 @@ export class Stopped extends Error {
 	readonly detail: readonly string[];
 	/** Whether a session broke off for want of a connection (run-outage.ts). */
 	outage: "known" | "words" | null = null;
-	constructor(why: string, detail: readonly string[] = []) {
+	/** The command that comes next, when it is known. */
+	readonly next: string | undefined;
+	constructor(why: string, detail: readonly string[] = [], next?: string) {
 		super(why);
 		this.detail = detail;
+		this.next = next;
 	}
 }
 

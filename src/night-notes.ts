@@ -8,8 +8,8 @@
 // then, and one taken after it, as by a deep review, is told in full at the next question
 // of all. So is a choice whose slice has no file (a name typed wrong, a slice that was
 // renamed), and one that cannot be read. Product choices come first. One that the developer
-// kept is told no more. What the sessions did not record is named as far as git and the run
-// log can tell (night-commits.ts).
+// kept is told no more. What the sessions did not record is named as far as git, the run
+// log (night-commits.ts) and the readers of the contract (night-named.ts) can tell.
 //
 // Which commits rest on a choice is worked out here, by git, from the commit that was
 // checked out when it was taken; nobody writes it down.
@@ -29,7 +29,8 @@ import { join } from "node:path";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { type Choice, KINDS, readChoices, ruleOn } from "./night-choices.ts";
-import { nightWork } from "./night-commits.ts";
+import { commitsText, nightWork } from "./night-commits.ts";
+import { namedText } from "./night-named.ts";
 import { normativeOf } from "./packet-writeset.ts";
 import { sliceSays } from "./slice-says.ts";
 import {
@@ -129,25 +130,30 @@ const textOf = (ask: NightAsk, choice: Choice): string => {
 	return `${LEAD[kind]} #${n} taken in the night without you${turned}: ${sentence(what)} Taken: ${took}. Instead of: ${instead.join(" | ")}. Why: ${why}. To undo it: ${undo}; ${restingOn(ask, choice)}.`;
 };
 
-/** What a slice that was built without its approval is (run-trial.ts), said with it. */
-const trialText = (ask: NightAsk, slice: SliceView): string => {
+/** What a slice that was built without its approval is (run-trial.ts), said with it, and
+    then what may be the developer's own on it. */
+const trialText = (ask: NightAsk, slice: SliceView): readonly string[] => {
 	const { root, feature } = ask;
 	const { slices } = feature;
 	const { id, build_branch: branch = "" } = slice;
 	const run = readGit(root, ["rev-parse", "--short=7", `refs/heads/${branch}`]);
 	const lead = `${id} is a trial of the night: you have not approved its contract, and`;
 	if (!run.ok)
-		return `${lead} the branch ${branch} it was built on is gone, so a yes to the contract builds it anew.`;
+		return [
+			`${lead} the branch ${branch} it was built on is gone, so a yes to the contract builds it anew.`,
+		];
 	const at = `${lead} the work on it stands on the branch ${branch}`;
 	const last = slices[slices.findIndex((slice) => slice.id === id) - 1];
 	const home = baseOf(feature, slice);
 	const before = last?.id ?? "start of the feature";
 	const isOn = ["merge-base", "--is-ancestor", home, branch];
 	const stack = [slice, ...standingOn(slices, id)];
-	const above = `${aboveText(stack.slice(1))}${handText(ask, stack)}`;
-	return home === "" || readGit(root, isOn).ok
-		? `${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.${above}`
-		: `${at}, but it was built on an old ${before}, which changed since. A yes to the contract puts that work on the ${before} of now and accepts nothing: all its proofs are owed again.${above}`;
+	const above = aboveText(stack.slice(1));
+	const what =
+		home === "" || readGit(root, isOn).ok
+			? `${at}. A yes to the contract moves the feature's branch to that work and accepts nothing.${above}`
+			: `${at}, but it was built on an old ${before}, which changed since. A yes to the contract puts that work on the ${before} of now and accepts nothing: all its proofs are owed again.${above}`;
+	return [what, ...handText(ask, stack)];
 };
 
 /** The branch that `slice` stands on: that of the slice before it, else the feature's. */
@@ -169,25 +175,28 @@ const standingOn = (
 	return later.slice(0, end === -1 ? later.length : end);
 };
 
-/** What a drop of the trials `stack` keeps: the branches with a commit that no session
-    made, and those commits. */
-const handText = (ask: NightAsk, stack: readonly SliceView[]): string => {
+/** What a drop of the trials `stack` keeps: the branches with a commit that no session is
+    known to have made, and those commits. */
+const handText = (
+	ask: NightAsk,
+	stack: readonly SliceView[],
+): readonly string[] => {
 	const { commonDir, root, feature } = ask;
-	return stack
-		.map((slice) => {
-			const { build_branch: trial = "" } = slice;
-			const base = baseOf(feature, slice);
-			const own = handMade({
-				...{ commonDir, root, feature: feature.slug, trial, base },
-			});
-			if (own?.length === 0) return "";
-			const what =
-				own === null
-					? `Nobody can tell whether a commit on ${trial} is yours.`
-					: `No session of odin run made these commits on ${trial}, so they may be yours: ${own.join("; ")}.`;
-			return ` ${what} To drop the trial keeps them, on the branch ${keptName(root, trial)}.`;
-		})
-		.join("");
+	return stack.flatMap((slice) => {
+		const { build_branch: trial = "" } = slice;
+		const base = baseOf(feature, slice);
+		const own = handMade({
+			...{ commonDir, root, feature: feature.slug, trial, base },
+		});
+		if (own?.length === 0) return [];
+		const what =
+			own === null
+				? `Nobody can tell whether a commit on ${trial} is yours.`
+				: `No session of odin run is known to have made these commits on ${trial}, so they may be yours: ${commitsText(own)}.`;
+		return [
+			`${what} To drop the trial keeps them, on the branch ${keptName(root, trial)}.`,
+		];
+	});
 };
 
 /** The branches of old trials that nothing uses, with the command that deletes each. */
@@ -228,7 +237,7 @@ const workText = (ask: NightAsk, all: readonly Choice[]): readonly string[] => {
 	return unexplained.length === 0
 		? [lead]
 		: [
-				`${lead} These commits of the night belong to no slice and to no recorded choice, so look at them: ${unexplained.join("; ")}.`,
+				`${lead} These commits of the night belong to no slice and to no recorded choice, so look at them: ${commitsText(unexplained)}.`,
 			];
 };
 
@@ -254,19 +263,41 @@ export const nightLead = (ask: NightAsk, branch: string): string | null => {
 	return `${says} The app in ${root} now holds the night's work on ${ids} too, since ${branch} is checked out there: git switch ${own} shows ${slice.id} alone.`;
 };
 
+/** What the readers of the contract of `slice` named as open and none of `all`, the
+    recorded choices, clearly answers. Told like a choice: until the slice is accepted. What was read
+    by day was told then, unless the night built on it without an approval. */
+const readersText = (
+	{ commonDir, home }: NightAsk,
+	{
+		slice,
+		all,
+	}: { readonly slice: SliceView; readonly all: readonly Choice[] },
+): readonly string[] => {
+	const { id, file } = slice;
+	const seen = acceptedAt(home, slice);
+	return namedText({
+		...{ commonDir, home, id, file },
+		recorded: all.filter((one) => one.slice === id).map(({ what }) => what),
+		isTold: ({ at, night }) =>
+			(night || isTrial(slice)) && Date.parse(at) > seen,
+	});
+};
+
 /** What the question must tell of the night: what is a trial, then one text for each
-    choice that it is about, and what no list tells. */
+    choice that it is about, and what no list tells. In a long question the last ones are
+    left out first (question-notes.ts), so what is only tidying comes at the end. */
 export const nightNotes = (ask: NightAsk): string[] => {
 	const { own, all, problems } = choicesFor(ask);
 	return [
-		...ask.slices.filter(isTrial).map((slice) => trialText(ask, slice)),
-		...ask.slices.flatMap((slice) => leftText(ask, slice)),
+		...ask.slices.filter(isTrial).flatMap((slice) => trialText(ask, slice)),
 		...own.map((choice) => textOf(ask, choice)),
-		...workText(ask, all),
+		...ask.slices.flatMap((slice) => readersText(ask, { slice, all })),
 		...problems.map(
 			(why) =>
 				`A choice of the night cannot be read, so look at its file before you say yes: ${why}.`,
 		),
+		...workText(ask, all),
+		...ask.slices.flatMap((slice) => leftText(ask, slice)),
 	];
 };
 

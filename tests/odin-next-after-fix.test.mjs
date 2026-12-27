@@ -280,6 +280,25 @@ describe("a slice approved after a review fix", () => {
 		TIMEOUT,
 	);
 
+	it(
+		"the preflight that accepting again asks for adds nothing to what is owed (odin#124)",
+		() => {
+			const { dir, Y2 } = reviewed();
+			// Nobody judged this commit, so s1 owes its own proofs again.
+			loose(dir, "src/a.mjs");
+			const F = fix(dir, ALL);
+			const before = accept(dir, S1, F).data.owed.map(({ what }) => what);
+			const base = git(dir, "rev-parse", `${Y2}~2`);
+			preflightAt(dir, F, "acceptable", { base, slice: "s1-v1" });
+			const after = accept(dir, S1, F).data.owed.map(({ what }) => what);
+			expect(before[0]).toContain("s1-v1: ");
+			expect(before[0]).toContain("no preflight");
+			expect(after).toEqual(before.slice(1));
+			expect(after.join()).toContain("s1-v1 B1: no red");
+		},
+		TIMEOUT,
+	);
+
 	it.each([
 		["both slices", ALL],
 		["that slice only", ["src/a.mjs"]],

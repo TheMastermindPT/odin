@@ -39,18 +39,26 @@ const promises = (contracts: Contracts): readonly string[] => {
 };
 
 const CLEAN =
-	/then odin accept: .* reported 0 blockers at \S+, with (\d+) concerns? and \d+ suggestions?(?:; (.*))?$/;
+	/then odin accept: .* reported 0 blockers at \S+, with (\d+) concerns? and (\d+) suggestions?(?:; (.*))?$/;
+
+/** `2 concerns`; "" for none. */
+const counted = (count: string | undefined, what: string): string =>
+	count === "0" ? "" : `${count} ${what}${count === "1" ? "" : "s"}`;
 
 /** What the proofs and the reviews of a result say, or what is missing there. */
 const standing = (decision: string): string => {
 	const clean = CLEAN.exec(decision);
 	if (clean === null)
 		return `(${decision.replace(/,? then odin accept\b(?: for each)?/, "")})`;
-	const [, concerns, missing] = clean;
+	const [, concerns, suggestions, missing] = clean;
+	const some = [
+		counted(concerns, "concern"),
+		counted(suggestions, "suggestion"),
+	].filter(Boolean);
 	const found =
-		concerns === "0"
+		some.length === 0
 			? "its reviews found no problem"
-			: `its reviews found no blocker, but ${concerns} ${concerns === "1" ? "concern" : "concerns"}`;
+			: `its reviews found no blocker, but ${some.join(" and ")}`;
 	const but = missing === undefined ? "" : ` But ${missing}.`;
 	return `Its proofs are complete, and ${found}.${but}`;
 };

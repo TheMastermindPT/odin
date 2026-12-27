@@ -216,6 +216,7 @@ describe("the review line", () => {
 					suggestions: 0,
 					needs_run: 1,
 					open_choices: 0,
+					small_choices: null,
 				},
 			]);
 			expect(JSON.stringify(reviews)).not.toMatch(/SECRET|src\/a/);

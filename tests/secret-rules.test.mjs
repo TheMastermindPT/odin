@@ -141,6 +141,45 @@ describe("lineRuleIds", () => {
 		expect(lineRuleIds(["", "home", "dev", "x"].join("/"))).toEqual([]);
 	});
 
+	// Each path from its parts: this file names no home folder.
+	const at = (separator, ...parts) => `see ${parts.join(separator)}`;
+
+	it.each([
+		at("/", "C:", "Users", "..."),
+		at("\\", "C:", "Users", "...", " and more"),
+		`${at("/", "", "home", "...")}, or \`${at("/", "", "home", "..")}\``,
+		at("/", "", "home", "runner"),
+		`${at("/", "", "home", "runner")}.`,
+		`${at("/", "", "home", "runner")}. Then it ends.`,
+		at("/", "", "home", "runner", "work", "app"),
+		at("/", "", "Users", "runner", "work"),
+	])("names no person: %s", (line) => {
+		expect(lineRuleIds(line)).toEqual([]);
+	});
+
+	it.each([
+		at("/", "C:", "Users", "..", "Users", "alice", "x"),
+		at("/", "", "home", ".", "alice", "x"),
+		at("/", "", "home", "...", "alice"),
+		at("\\", "C:", "Users", "...", "alice"),
+		at("\\\\", "C:", "Users", "...", "alice"),
+		at("\\", "C:", "Users", "X. Lee", "x"),
+		at("\\", "C:", "Users", "Runner Smith", "x"),
+		at("\\", "C:", "Users", "Runner Smith"),
+		at("\\", "C:", "Users", "runner"),
+		at("/", "/c", "Users", "runner Smith"),
+		at("/", "", "Users", "Runner"),
+		at("/", "", "Users", "runner smith", "x"),
+		at("/", "", "home", "runner", "..", "alice"),
+		at("/", "", "home", "runner", "work", "..", "..", "alice"),
+		at("/", "", "home", "runner.", "x"),
+		at("/", "", "home", "runner.lee"),
+		at("/", "", "home", "runners"),
+		at("/", "", "home", "bob."),
+	])("still names a person: %s", (line) => {
+		expect(lineRuleIds(line)).toEqual(["personal-path"]);
+	});
+
 	it("a private term matches in any case, its regex characters taken literally", () => {
 		const terms = [privateTermPattern("Acme.Corp+")];
 		expect(lineRuleIds("ship to acme.corp+ today", terms)).toEqual([

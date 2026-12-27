@@ -4,12 +4,14 @@
 // artifact-coverage-reviewer.md, **The result line**):
 //
 //   odin-review: mode=... candidate=... inspection=... blockers=... concerns=...
-//   suggestions=... needs-run=... open-choices=... packet=... lines=... last="..."
-//                                                                       (on one line)
+//   suggestions=... needs-run=... open-choices=... small-choices=... packet=... lines=...
+//   last="..."                                                          (on one line)
 //
 // None, two, a malformed one or text after it is `no-result-line`. `open-choices` counts
-// the product choices that the contract leaves open and that later slices rest on. A line without it, as older reviewers
-// wrote, gives null: not known, so nobody takes it for none.
+// the product choices that the contract leaves open and that later slices rest on,
+// `small-choices` the other ones. A line without them, as older reviewers wrote, gives null:
+// not known, so nobody takes it for none. The report names each choice on a line of its own
+// (openLines); when it names more than the result line counts, the larger number stands.
 //
 // The rest of the report can only contradict that line, and only by a blocker or a
 // `needs-run:` line in the form those agent files give (SHAPES), against a count of 0: the
@@ -19,7 +21,7 @@
 // A reviewer proves that it read its packet by the packet's line count and its last line
 // that has a letter or a digit, compared by letters and digits alone.
 //
-// Importable: REVIEW_ROLES, packetFacts, reviewReport, readProof.
+// Importable: REVIEW_ROLES, packetFacts, openLines, reviewReport, readProof.
 
 import { createHash } from "node:crypto";
 
@@ -60,12 +62,14 @@ const RESULT = new RegExp(
 		"candidate=([0-9a-f]{40}|none)",
 		"inspection=(complete|incomplete|unavailable|broken)",
 		"blockers=(\\d{1,4}) concerns=(\\d{1,4}) suggestions=(\\d{1,4})",
-		"needs-run=(\\d{1,4})(?: open-choices=(\\d{1,4}))? packet=([0-9a-f]{64}|none)",
+		"needs-run=(\\d{1,4})(?: open-choices=(\\d{1,4}))?(?: small-choices=(\\d{1,4}))?",
+		"packet=([0-9a-f]{64}|none)",
 		'lines=(\\d{1,7}) last="(.*)"$',
 	].join(" "),
 );
 
 const orNull = (word) => (word === "none" ? null : word);
+const countOrNull = (word) => (word === undefined ? null : Number(word));
 
 /** The fields of the one result line, or null when it is not there as asked. It may stand
     in backticks or in a fence. */
@@ -80,8 +84,8 @@ const resultLine = (lines) => {
 	);
 	if (!isOne || found === null) return null;
 	const [, mode, candidate, inspection, ...rest] = found;
-	const [blockers, concerns, suggestions, needs_run, open, ...read] = rest;
-	const [packet, count, last] = read;
+	const [blockers, concerns, suggestions, needs_run, ...more] = rest;
+	const [open, small, packet, count, last] = more;
 	return {
 		mode,
 		candidate: orNull(candidate),
@@ -91,7 +95,8 @@ const resultLine = (lines) => {
 		concerns: Number(concerns),
 		suggestions: Number(suggestions),
 		needs_run: Number(needs_run),
-		open_choices: open === undefined ? null : Number(open),
+		open_choices: countOrNull(open),
+		small_choices: countOrNull(small),
 		lines: Number(count),
 		last,
 	};
@@ -107,8 +112,37 @@ const NO_LINE = {
 	suggestions: 0,
 	needs_run: 0,
 	open_choices: null,
+	small_choices: null,
 	lines: 0,
 	last: "",
+};
+
+// ---- open choices ---------------------------------------------------------------
+
+/** `open-choice (small): <what is open> - <the results it allows> - recommended: ...`, in a
+    list or not, with no emphasis or backticks. */
+const OPEN = /^[\s>#\d.)-]*open-choice \((counted|small)\):\s*(\S.*)$/i;
+
+/** The choices that the report `text` names, in its order: their `kind`, `counted` or
+    `small`, and what it says of each. */
+export const openLines = (text) =>
+	linesOf(text).flatMap((line) => {
+		const found = OPEN.exec(line.replace(/[*`]/g, "").trimEnd());
+		if (found === null || /^none\b\W*$/i.test(found[2])) return [];
+		return [{ kind: found[1].toLowerCase(), said: found[2] }];
+	});
+
+/** The counts of the result line, each at least what the report names. */
+const choicesIn = (text, { open_choices, small_choices }) => {
+	const named = openLines(text);
+	const atLeast = (count, wanted) => {
+		const own = named.filter(({ kind }) => kind === wanted).length;
+		return count === null && own === 0 ? null : Math.max(count ?? 0, own);
+	};
+	return {
+		open_choices: atLeast(open_choices, "counted"),
+		small_choices: atLeast(small_choices, "small"),
+	};
 };
 
 // ---- doubt ----------------------------------------------------------------------
@@ -146,6 +180,7 @@ export const reviewReport = (text) => {
 	const read = doubt === null ? "read" : "contradicts";
 	return {
 		...(line ?? NO_LINE),
+		...(line === null ? {} : choicesIn(text, line)),
 		result: line === null ? "no-result-line" : read,
 		doubt,
 	};

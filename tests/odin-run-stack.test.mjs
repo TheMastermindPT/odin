@@ -115,11 +115,11 @@ describe("a product choice that the night took for a trial", () => {
 		TIMEOUT,
 	);
 
-	it(
-		"holds the next one back when nobody said whether it rests on it",
-		() => {
+	it.each(["product", "procedure"])(
+		"holds the next one back when nobody said whether it rests on it: %s",
+		(kind) => {
 			const w = evening();
-			took(w);
+			took(w, `--kind=${kind}`);
 			const stop = run(w, [], { most: 60_000 });
 			expect(prompts(w)).toEqual([]);
 			expect(stop.said.join("\n")).toContain(

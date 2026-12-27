@@ -11,8 +11,8 @@
 //              own, without any answer of the model. Its first event is told at once
 //              (onStarted);
 //   a Limited  it ended at Claude's usage limit (run-pause.ts), reached or not.
-// The tokens the turn used (run-usage.ts), and whether it used a tool, are told once it
-// ended, however (onOver).
+// The tokens the turn used (run-usage.ts), whether it used a tool, and the commits it made
+// (run-commits.ts) are told once it ended, however (onOver).
 // How long a turn may take is not limited. What it left running after it may be: at night
 // that is ended once it hangs (run-hung.ts), `hungAfter` without a sign, with all that is
 // under the turn's own process and nothing else. The turn is never silent: what the session says,
@@ -24,6 +24,7 @@
 
 import { killTreeAt } from "../skills/_shared/spawn-tree.mjs";
 import { ranAt } from "./process-alive.ts";
+import { commitsTold } from "./run-commits.ts";
 import {
 	type Event,
 	type Host,
@@ -97,6 +98,8 @@ export type Work = {
 	readonly usage: Usage | null;
 	/** Whether the session used a tool. */
 	readonly hasActed: boolean;
+	/** The short ids of the commits it made (run-commits.ts). */
+	readonly commits: readonly string[];
 };
 
 type Watched = {
@@ -180,6 +183,7 @@ class Told {
 	/** When its process said that it started (ms); NaN when it did not say. */
 	startedAt = Number.NaN;
 	readonly refused: string[] = [];
+	readonly commits: string[] = [];
 	readonly #asked: string[] = [];
 	/** The last words of the model. */
 	#modelText = "";
@@ -249,6 +253,7 @@ class Told {
 		if (event.subtype === "permission_denied")
 			this.refused.push(cut(String(event.message ?? this.action)));
 		for (const part of partsOf(event)) this.#onPart(part);
+		this.commits.push(...commitsTold(event));
 	}
 }
 
@@ -487,8 +492,8 @@ class Watcher {
 				this.#w.sleep(this.#hasStarted ? POLL_MS : FIRST_POLL_MS);
 			}
 		} finally {
-			const { usage, hasActed } = this.#told;
-			this.#w.onOver({ usage, hasActed });
+			const { usage, hasActed, commits } = this.#told;
+			this.#w.onOver({ usage, hasActed, commits });
 		}
 	}
 }

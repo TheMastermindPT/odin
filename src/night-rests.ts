@@ -11,14 +11,11 @@
 import { type Choice, readChoices } from "./night-choices.ts";
 import type { AbsPath } from "./packet-types.ts";
 
-/** A product choice rests above unless its session said no, any other when it said yes. */
-const restsAbove = ({ kind, rests_above }: Choice): boolean =>
-	rests_above ?? kind === "product";
-
-/** Whether the choice holds the slices above back: one that they turned round does whatever
-    it is, until it is settled, and one that they kept never. */
-const isHolding = (choice: Choice): boolean =>
-	choice.ruling === null ? restsAbove(choice) : choice.ruling.ruled !== "keep";
+/** Whether the choice, of whatever kind, holds the slices above back: unless its session
+    said that they do not rest on it. One that the developer turned round does whatever it
+    is, until it is settled, and one that they kept never. */
+const isHolding = ({ ruling, rests_above }: Choice): boolean =>
+	ruling === null ? rests_above !== false : ruling.ruled !== "keep";
 
 const whyOf = ({ n, ruling, rests_above }: Choice): string => {
 	if (ruling !== null) return `the developer turned the choice #${n} round`;

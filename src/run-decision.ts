@@ -8,7 +8,8 @@
 //              begin with their number: "1. Accept". A window may put the question and the
 //              descriptions in the developer's language, never the labels. The question of
 //              an acceptance ends with what the proofs cannot settle (`decision_notes` of
-//              `odin next`), for the developer to judge;
+//              `odin next`), for the developer to judge. One too long for the dialog is
+//              made shorter and says so (run-fit.ts);
 //   answered   in the window, whose cycle hook keeps the answer with that header, whatever
 //              the language or the words of the question (hooks/record-cycle-event.mjs);
 //   kept       by keepDecision: the answer moves from the window's checkout to the worktree
@@ -67,14 +68,15 @@ import {
 	ruleChoice,
 } from "./night-notes.ts";
 import type { AbsPath } from "./packet-types.ts";
+import { cutEnd } from "./question-size.ts";
 import { dropAnswer, lateText, putAnswer, readAnswerOf } from "./run-answer.ts";
 import {
 	askedAbout,
-	coversText,
 	rememberAsked,
 	type Scope,
 	scopeNow,
 } from "./run-asked.ts";
+import { cutBetween, fitted } from "./run-fit.ts";
 import { isFollowed, logAt, pathsOf } from "./run-fleet.ts";
 import { openSessions } from "./run-host.ts";
 import { type Interruption, interruptionOf } from "./run-interrupted.ts";
@@ -381,14 +383,25 @@ const choiceDecision = (root: AbsPath, plan: Plan): Decision | null => {
 	const lead = `${feature} ${slice}: in the night, without you, this product choice was taken (#${n}): ${what} Taken: ${took}.`;
 	const isTurned = ruling?.ruled === "turn";
 	const choices = isTurned ? settledWays(ruling.to) : waysOf(found);
+	const changed = isTurned ? changedSince(root, found) : null;
 	const text = isTurned
-		? `${lead} You asked for: ${ruling.to}. This changed since: ${changedSince(root, found)}. Is that what you wanted?`
-		: `${lead} Why: ${why}.${builtAbove(root, slice)} Do you keep it?`;
+		? cutBetween({
+				before: `${lead} You asked for: ${ruling.to}. This changed since: `,
+				middle: `${changed}`,
+				after: ". Is that what you wanted?",
+				where: "git log shows the rest",
+			})
+		: cutBetween({
+				before: `${lead} Why: `,
+				middle: `${why}.`,
+				after: `${builtAbove(root, slice)} Do you keep it?`,
+				where: "odin night choices shows the rest",
+			});
 	return {
 		...{ label, state: NIGHT_CHOICE, feature, file: null, choices, night: n },
 		...asked(text, choices, [
 			...[cycleShardId(root), NIGHT_CHOICE, n, found.at],
-			...(isTurned ? [text] : []),
+			...(isTurned ? [lead, ruling.to, changed] : []),
 		]),
 	};
 };
@@ -403,20 +416,7 @@ const settledWays = (to: string): readonly Choice[] => [
 const dueDecision = (root: AbsPath, plan: Plan): Decision | null =>
 	choiceDecision(root, plan) ?? decisionOf(root, plan);
 
-/** `question` between what the slice does and what the developer must see before a yes. */
-const withTold = (
-	question: string,
-	{ lead, decisionNotes }: Pick<Plan, "lead" | "decisionNotes">,
-): string => {
-	// What follows the question is a sentence of its own.
-	const isOpen = decisionNotes.length > 0 && !/[.?!]$/.test(question);
-	const whole = `${question}${isOpen ? "." : ""}`;
-	const told = [whole, ...decisionNotes].join(" ");
-	return lead === null ? told : `${lead}\n${told}`;
-};
-
-/** The question for `plan` itself: after a night the short one (run-morning.ts), which has a
-    list, so that what a yes covers stands on a line of its own. */
+/** The question for `plan` itself: after a night the short one (run-morning.ts). */
 const wordsOf = (
 	plan: Plan,
 	{
@@ -435,10 +435,7 @@ const wordsOf = (
 		lead === null
 			? null
 			: morningQuestion({ label, state, decision, isResult, contracts });
-	const covers = coversText(scope);
-	if (morning === null)
-		return `${questionOf(plan, decision, choices)}${covers}`;
-	return covers === "" ? morning : `${morning}\n${covers.replace(/^\. /, "")}`;
+	return morning ?? questionOf(plan, decision, choices);
 };
 
 /** What the developer is told of commits beside the change that they asked for in the slice
@@ -462,9 +459,9 @@ export const decisionOf = (root: AbsPath, plan: Plan): Decision | null => {
 	const scope = askedAbout(root, { ...own, toApprove: plan.toApprove });
 	// Also where a yes proves nothing, as before the pull request: no question comes later.
 	const beside = asks === "accept" ? besideIn(root, own.file) : [];
-	const notes = [...plan.decisionNotes, ...beside];
-	const question = wordsOf(plan, { decision, choices, scope });
-	const text = withTold(question, { lead: plan.lead, decisionNotes: notes });
+	const notes = [...new Set([...plan.decisionNotes, ...beside])];
+	const asking = wordsOf(plan, { decision, choices, scope });
+	const text = fitted({ lead: plan.lead, text: asking, scope, notes });
 	return {
 		label,
 		state,
@@ -572,6 +569,9 @@ export const strangeText = (count: number): string => {
 	return `odin run has no record of leaving ${files} in this worktree, and another window may still be working on ${count === 1 ? "it" : "them"}`;
 };
 
+/** How much of the reason why a session ended its question says; the run's log has it all. */
+const WHY_MAX = 600;
+
 const interruptedDecision = (
 	root: AbsPath,
 	{ label, feature, slice_file }: Plan,
@@ -583,7 +583,7 @@ const interruptedDecision = (
 		strange.length === 0
 			? ""
 			: ` But ${strangeText(strange.length)}: the session goes over that too.`;
-	const lead = `${label}: the session of ${step.stage} was interrupted (${why}); ${filesText(changed + untracked)}.${others}`;
+	const lead = `${label}: the session of ${step.stage} was interrupted (${cutEnd(why, WHY_MAX)}); ${filesText(changed + untracked)}.${others}`;
 	const text = isResumable
 		? `${lead} Resume it, or start the step anew?`
 		: `${lead} It cannot be resumed: its transcript is gone. Start the step anew?`;

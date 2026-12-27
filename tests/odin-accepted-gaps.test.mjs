@@ -378,7 +378,8 @@ describe("status, next and the card judge as the gate of odin accept", () => {
 			const w = world(temp());
 			passedAt(w.dir, w.Y, { base: w.X });
 			w.Y = commit(w.dir, "src/a.mjs", "a\n", "more");
-			agrees(accepted(w), 1);
+			// The preflight there, and both proofs.
+			agrees(accepted(w), 3);
 		},
 		TIMEOUT,
 	);

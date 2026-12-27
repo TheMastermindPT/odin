@@ -8,13 +8,16 @@
 // The rest is named. A log line that cannot be read tells nothing here: `odin run` itself
 // stops at it.
 //
-// By the same log a commit that no session made is told from the others (commitsByHand).
+// The same log holds the commits that git told each session it made (run-commits.ts). Any
+// other one may be the developer's (commitsByHand), also one made while a session worked:
+// the time of a commit says nothing of who made it.
 //
-// Importable: nightWork, commitsByHand, linesIn, NightWork.
+// Importable: nightWork, commitsByHand, commitsText, linesIn, NightWork.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AbsPath } from "./packet-types.ts";
+import { listed } from "./question-size.ts";
 import { readGit } from "./status-git.ts";
 
 type Turn = {
@@ -24,6 +27,8 @@ type Turn = {
 	readonly label: string;
 	readonly stage: string;
 	readonly isAtNight: boolean;
+	/** The short ids of the commits that its session made, as far as it was told. */
+	readonly made: readonly string[];
 };
 
 export type NightWork = {
@@ -62,6 +67,7 @@ const turnsIn = (file: AbsPath): readonly Turn[] => {
 			label: String(line.label),
 			stage: String(line.stage),
 			isAtNight: line.night === true,
+			made: Array.isArray(end?.commits) ? end.commits.map(String) : [],
 		};
 	});
 };
@@ -81,22 +87,35 @@ const turnsOf = (commonDir: AbsPath, feature: string): readonly Turn[] =>
 		({ label }) => label === feature || label.startsWith(`${feature} `),
 	);
 
-type Commit = { readonly at: number; readonly text: string };
+type Commit = {
+	readonly at: number;
+	readonly sha: string;
+	readonly text: string;
+};
+
+const LIST_MAX = 400;
+
+/** The commits `made` in one sentence of a question, and how many it leaves out. */
+export const commitsText = (made: readonly string[]): string =>
+	listed(made, {
+		max: LIST_MAX,
+		more: (n) => `and ${n} more, which git log shows`,
+	});
 
 /** The commits that `git log ...revs` lists, oldest first; null when git cannot say. */
 const commitsIn = (
 	root: AbsPath,
 	revs: readonly string[],
 ): readonly Commit[] | null => {
-	const format = "--format=%ct %h %s";
+	const format = "--format=%ct %H %h %s";
 	const run = readGit(root, ["log", "--reverse", format, ...revs, "--"]);
 	if (!run.ok) return null;
 	return run.stdout
 		.split("\n")
 		.filter((line) => line !== "")
 		.map((line) => {
-			const [time = "", ...rest] = line.split(" ");
-			return { at: Number(time) * 1000, text: rest.join(" ") };
+			const [time = "", sha = "", ...rest] = line.split(" ");
+			return { at: Number(time) * 1000, sha, text: rest.join(" ") };
 		});
 };
 
@@ -110,9 +129,9 @@ const commitsSince = (
 	return commitsIn(root, ["--no-merges", after, tip]) ?? [];
 };
 
-/** The commits of `revs` that were made in no session of `odin run` on `feature`, `abc1234
-    subject`, oldest first: the developer's own, as far as the log tells. A session whose
-    end is on no record explains none. Null when git cannot say. */
+/** The commits of `revs` that no session of `odin run` on `feature` is known to have made,
+    `abc1234 subject`, oldest first: they may be the developer's own. Null when git cannot
+    say. */
 export const commitsByHand = (
 	{ commonDir, root }: { readonly commonDir: AbsPath; readonly root: AbsPath },
 	{
@@ -120,13 +139,10 @@ export const commitsByHand = (
 		revs,
 	}: { readonly feature: string; readonly revs: readonly string[] },
 ): readonly string[] | null => {
-	const turns = turnsOf(commonDir, feature).filter(({ until }) =>
-		Number.isFinite(until),
-	);
-	const made = commitsIn(root, revs);
+	const known = turnsOf(commonDir, feature).flatMap(({ made }) => made);
 	return (
-		made
-			?.filter(({ at }) => !turns.some((turn) => isMadeIn(turn, at)))
+		commitsIn(root, revs)
+			?.filter(({ sha }) => !known.some((id) => sha.startsWith(id)))
 			.map(({ text }) => text) ?? null
 	);
 };

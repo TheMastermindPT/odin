@@ -58,7 +58,7 @@ const missingAt = (gate: SliceGate, i: number, commit: string): Missing[] => {
 				r.preflightsOf(name).length > 0 || r.sliceLook.rows(built).length > 0
 			);
 		})
-		.flatMap((built) => missingOf(r.sliceLook, built));
+		.flatMap((built) => missingOf(r.sliceLook, built, true));
 };
 
 /** What the gate misses, in words; null when nothing. */
