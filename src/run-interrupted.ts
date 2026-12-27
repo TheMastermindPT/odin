@@ -11,10 +11,10 @@
 // `<config folder>/projects/<project>/<session id>.jsonl`. What cannot be read is a
 // Stopped, never "nothing to resume". How the developer is asked is run-decision.ts.
 //
-// Importable: interruptionOf, isStepOf, Interruption, RESUME.
+// Importable: interruptionOf, isStepOf, isStoppedByHand, Interruption, RESUME.
 
 import { readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, uptime } from "node:os";
 import { join } from "node:path";
 import type { Newest, RunLog } from "./run-log.ts";
 import { plain } from "./run-show.ts";
@@ -83,6 +83,39 @@ const hasTranscript = (id: string, env: NodeJS.ProcessEnv): boolean => {
 		);
 	}
 };
+
+// How a process ends that a person may have stopped: with Ctrl+C or a kill, by its signal,
+// by the exit code a shell gives for that signal, or by the one of Windows for Ctrl+C. Task
+// Manager and `taskkill` end one with exit 1 and leave no word, and so does a process that
+// is gone. An error of Claude Code's own says what it was (run-watch.ts).
+const BY_HAND =
+	/\bSIG(?:INT|TERM|HUP|KILL)\b|\bexit (?:130|137|143|3221225786)\b|it was cut off, exit 1(?=;|$)|process is gone/;
+
+/** Whether the session of a turn went down with the computer: it began before the last start
+    of the system, at `boot` (ms), and was found gone after that. */
+const isLostWithComputer = (
+	{
+		step: { since },
+		ended,
+		endedAt,
+	}: Pick<Newest, "step" | "ended" | "endedAt">,
+	boot: number,
+): boolean =>
+	since < boot &&
+	Date.parse(endedAt ?? "") >= boot &&
+	/process is gone/.test(ended ?? "");
+
+/** Whether the developer may have stopped the session of `turn` themselves. What cannot be
+    told counts as that: they are asked, and a night takes other work. While the computer
+    stays on, a session that is gone cannot be told from one that was killed: Windows gives
+    both exit 1, or no word at all. `boot` is when the system started (ms). */
+export const isStoppedByHand = (
+	turn: Pick<Newest, "step" | "ended" | "endedAt">,
+	boot = Date.now() - uptime() * 1000,
+): boolean =>
+	turn.ended !== null &&
+	BY_HAND.test(turn.ended) &&
+	!isLostWithComputer(turn, boot);
 
 /** The interrupted session of the step `plan`, or null for none. */
 export const interruptionOf = (

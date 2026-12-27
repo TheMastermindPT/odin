@@ -41,13 +41,38 @@ export type ReviewLine = {
 	readonly concerns: number;
 	readonly suggestions: number;
 	readonly needs_run: number;
+	/** The product choices that the contract leaves open and later slices rest on; null or left out when the
+	    reviewer did not say. */
+	readonly open_choices?: number | null;
+	/** Those that no later slice rests on, in the same way. */
+	readonly small_choices?: number | null;
 };
 
 /** What cannot be read, why, and the latest time (ms) it can be of. */
 export type Doubt = { readonly why: string; readonly until: number };
 
 export declare const reviewShard: (commonDir: string, top: string) => string;
-export declare const readReviewRecord: (commonDir: string) => {
+type ReviewRecord = {
 	readonly records: readonly (PacketLine | FixPacketLine | ReviewLine)[];
 	readonly doubts: readonly Doubt[];
 };
+/** An intent packet, and the hash of the slice text it shows (src/review-log.ts). */
+export type IntentPacketLine = Omit<Facts, "commit"> & {
+	readonly kind: "intent-packet";
+	readonly text_sha256: string;
+};
+
+export declare const intentShard: (commonDir: string, top: string) => string;
+export declare const readIntentPackets: (
+	commonDir: string,
+	top: string,
+) => {
+	readonly records: readonly IntentPacketLine[];
+	readonly doubts: readonly Doubt[];
+};
+export declare const readReviewRecord: (commonDir: string) => ReviewRecord;
+/** The part of it that the sessions of the worktree at `top` wrote. */
+export declare const readOwnReviews: (
+	commonDir: string,
+	top: string,
+) => ReviewRecord;

@@ -19,9 +19,13 @@ import {
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultLabel } from "../src/queue-command.ts";
+import { nightLimit, timeLimitOf } from "../src/queue-limit.ts";
 import { isHolding, Queue, releaseSlot } from "../src/queue-slots.ts";
+import { nightRules } from "../src/run-night.ts";
+import { nightOn } from "./helpers/run-window.mjs";
+import { ignoredOdinRepo, put } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ODIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
@@ -623,6 +627,60 @@ describe("odin queue, run for real", () => {
 	);
 
 	it(
+		"a command over its --time-limit is ended with all it started, and the slot is free",
+		async () => {
+			const dir = temp();
+			const { ticks, args } = longCommand(dir);
+			const root = join(dir, "queue");
+			const res = run(root, ["--time-limit", "0.05", ...args]);
+			expect(res.status).toBe(125);
+			expect(res.stderr).toContain("ran longer than its limit of 0.05 min");
+			const size = sizeOf(ticks);
+			await pause(500);
+			expect(sizeOf(ticks)).toBe(size);
+			const quick = ["--max-wait", "0", "--", NODE, "-e", ""];
+			expect(run(root, quick).status).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it("a command has two hours in a session of the night, and no limit by day", () => {
+		const dir = temp();
+		// The suite itself may run in a session of the night.
+		vi.stubEnv("ODIN_RUN", "");
+		expect(timeLimitOf(undefined, dir)).toBe(null);
+		vi.stubEnv("ODIN_RUN", "1");
+		vi.stubEnv("ODIN_RUN_NIGHT", "1");
+		expect(timeLimitOf(undefined, dir)).toBe(120 * 60_000);
+		expect(timeLimitOf("0", dir)).toBe(null);
+		expect(timeLimitOf("5", dir)).toBe(5 * 60_000);
+		vi.unstubAllEnvs();
+	});
+
+	it("the suite that odin run starts has two hours while the night is on, and no limit by day", () => {
+		const repo = ignoredOdinRepo(temp());
+		expect(nightLimit(repo)).toEqual([]);
+		nightOn(repo);
+		expect(nightLimit(repo)).toEqual(["--time-limit", "120"]);
+	});
+
+	it("night.command_minutes sets another limit, for both, and the session is told it", () => {
+		const repo = ignoredOdinRepo(temp());
+		const night = { command_minutes: 300 };
+		const config = JSON.stringify({ version: 1, night });
+		put(repo, ".odin/config.json", config);
+		nightOn(repo);
+		expect(nightLimit(repo)).toEqual(["--time-limit", "300"]);
+		vi.stubEnv("ODIN_RUN", "1");
+		expect(timeLimitOf(undefined, repo)).toBe(300 * 60_000);
+		vi.unstubAllEnvs();
+		const at = { until: new Date(), cross: false };
+		expect(nightRules(at, [], 300)).toContain("ended after 300 minutes");
+		put(repo, ".odin/config.json", config.replace("300", "0"));
+		expect(() => nightLimit(repo)).toThrow("night.command_minutes");
+	});
+
+	it(
 		"a queue folder that cannot be used is exit 125, and names the folder",
 		() => {
 			const root = join(temp(), "file");
@@ -638,6 +696,7 @@ describe("odin queue, run for real", () => {
 	it.each([
 		[["--slots", "0", "--", NODE], {}, "--slots"],
 		[["--max-wait", "soon", "--", NODE], {}, "--max-wait"],
+		[["--time-limit", "soon", "--", NODE], {}, "--time-limit"],
 		[["pnpm", "test"], {}, "--"],
 		[["--"], {}, "command"],
 		[["--nope", "--", NODE], {}, "--nope"],

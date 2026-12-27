@@ -8,6 +8,7 @@
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { type Command, schema } from "./contract.ts";
+import { nightLimit } from "./queue-limit.ts";
 
 const ODIN = fileURLToPath(new URL("../bin/odin", import.meta.url));
 
@@ -18,10 +19,11 @@ export const suiteRun: Command = {
 	judges: false,
 	dataSchema: schema.null(),
 	run: (args, { cwd }) => {
-		const { status } = spawnSync(process.execPath, [ODIN, "queue", ...args], {
-			cwd,
-			stdio: ["ignore", 2, 2],
-		});
+		const { status } = spawnSync(
+			process.execPath,
+			[ODIN, "queue", ...nightLimit(cwd), ...args],
+			{ cwd, stdio: ["ignore", 2, 2] },
+		);
 		const summary =
 			status === 0
 				? "the full suite passed"

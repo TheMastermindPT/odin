@@ -87,6 +87,7 @@ import { cycleShardId } from "./cycles.mjs";
 import { isMain } from "./is-main.mjs";
 import { chainOf } from "./kept-answer.mjs";
 import { foundPath } from "./main-checkout.mjs";
+import { isNightSession } from "./night-own.mjs";
 import { realArg, realPosix, useRealCwd } from "./real-path.mjs";
 import {
 	contractWarnings,
@@ -382,9 +383,11 @@ const isKeptFor = ({ decision, ...last }, { artifact, kind }) => {
 };
 
 /** Whether an answer that nothing kept is about it: given near, one to a decision or a no;
-    given in the calling checkout, the yes to a session's own question. */
-const isRawFor = ({ last, isNear, isOwn = false }, { kind }) =>
-	(isNear && rawNote(last) !== null) || (isOwn && isYes(last, kind));
+    given in the calling checkout, the yes to a session's own question, unless only a kept
+    one counts. */
+const isRawFor = ({ last, isNear, isOwn = false }, { kind, onlyKept }) =>
+	(isNear && rawNote(last) !== null) ||
+	(isOwn && !onlyKept && isYes(last, kind));
 
 /** The newest answer of `answers` that `clock` lets count and that is about what is to be
     recorded, or undefined: one kept for it, or one that nothing kept (isRawFor). Of two at
@@ -484,6 +487,18 @@ const answerFor = (about, root, clock) => {
 	return judgeAnswers(gathered, about, clock);
 };
 
+const NOT_KEPT =
+	"the night is on, and only an answer of the developer that odin run kept for this very file counts: nothing was recorded. End your turn; odin run asks them in the morning";
+
+/** What judgeAnswers `found`, where only a kept yes that names the file counts. A kept
+    approval names its contracts; a kept acceptance may be of the whole feature. */
+const keptOnly = (found, { kind }) => {
+	if (found.isRefused) return found;
+	const decision = found.last?.decision;
+	const isIt = decision !== undefined && (kind === "approve" || decision.file);
+	return isIt ? found : { note: NOT_KEPT, isRefused: true };
+};
+
 /** Where the approval (or with `kind` "accept" the acceptance, acceptance.mjs) of
     `artifact` came from: `{ provenance: { asked_at, session_id, questions }, note: null,
     question_at }` from the human answer that counts for it (judgeAnswers), at most
@@ -491,8 +506,10 @@ const answerFor = (about, root, clock) => {
     `<git-dir>/odin/last-answer.json`; else `{ provenance: null, note }` with why, and
     `isRefused` when nothing may be recorded until the developer is asked again. For an
     acceptance `isIn(commits)` says whether one of `commits` holds the accepted one
-    (answer-scope.mjs); without it none does. `options` sets `now` (ms) and `windowMs` for
-    tests. */
+    (answer-scope.mjs); without it none does. In a session of the night nothing may be
+    recorded unless that answer is one that `odin run` kept for just this file
+    (night-own.mjs).
+    `options` sets `now` (ms) and `windowMs` for tests. */
 export const provenanceFor = (artifact, root, options = {}) => {
 	const {
 		kind = "approve",
@@ -500,8 +517,10 @@ export const provenanceFor = (artifact, root, options = {}) => {
 		windowMs = ANSWER_WINDOW_MS,
 		isIn = () => false,
 	} = options;
-	const about = { artifact, kind, isIn };
-	const found = answerFor(about, root, { now, windowMs });
+	const onlyKept = isNightSession(artifact, root);
+	const about = { artifact, kind, isIn, onlyKept };
+	const judged = answerFor(about, root, { now, windowMs });
+	const found = onlyKept ? keptOnly(judged, about) : judged;
 	if (found.last !== undefined) return provenanceOf(found.last);
 	const { note, isRefused } = found;
 	return { provenance: null, note, ...(isRefused ? { isRefused } : {}) };

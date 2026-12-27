@@ -22,6 +22,8 @@ export type NightView = {
 	/** The start and the end (ISO), while it is on or planned. */
 	readonly from: string | null;
 	readonly until: string | null;
+	/** Whether sessions of `odin run` may send to a second model in it. */
+	readonly cross: boolean;
 	/** Why the state file that is there counts as off. */
 	readonly problem: string | null;
 	/** How many lines the list has; null when it cannot be read. */
@@ -39,6 +41,7 @@ export const NIGHT_PROPERTIES = {
 	state: schema.oneOfValues(STATES),
 	from: TEXT_OR_NULL,
 	until: TEXT_OR_NULL,
+	cross: schema.boolean(),
 	problem: TEXT_OR_NULL,
 	postponed: schema.oneOf(schema.integer(), schema.null()),
 	list_problem: TEXT_OR_NULL,
@@ -71,12 +74,13 @@ const aroundOf = (own: string): Around | null => {
 
 /** The night of the repository whose git common dir is `common`. */
 export const nightView = (common: string): NightView => {
-	const { on, from, until, problem } = readNight(common);
+	const { on, from, until, cross, problem } = readNight(common);
 	const waits = until === null ? "off" : "planned";
 	return {
 		state: on ? "on" : waits,
 		from: from?.toISOString() ?? null,
 		until: until?.toISOString() ?? null,
+		cross,
 		problem,
 		...countOf(common),
 		around: aroundOf(common),

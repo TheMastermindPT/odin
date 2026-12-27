@@ -5,7 +5,8 @@
 // It comes from what the sessions print while they work (see), and from `/usage`, asked of
 // `claude -p` before a feature starts when nothing was read or asked for an hour (ask).
 // That question costs no tokens, but takes about 20 seconds, so it is asked rarely, and
-// never while no step of `run.weekly_limit` could lower `run.max_features`. It goes in on
+// never while no step of `run.weekly_limit` could lower `run.max_features` and
+// `night.stop_at_week_percent` is not set. It goes in on
 // stdin: as an argument, Git Bash makes a path of `/usage`, and that is a question to the
 // model, which costs.
 // What cannot be read is said once in a run, and changes nothing: an older reading of the
@@ -15,10 +16,10 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import type { RunConfig } from "../skills/_shared/odin-config.mjs";
 import { spawnToolSync } from "../skills/_shared/spawn-tool.mjs";
 import type { Event } from "./run-host.ts";
-import { runConfig } from "./run-limit.ts";
+import { configOf } from "./run-limit.ts";
+import { dayText } from "./run-pause.ts";
 import {
 	newerWeek,
 	type Places,
@@ -92,7 +93,7 @@ const weekOf = (value: unknown): Week | null => {
 export class WeeklyUse {
 	readonly #at: At;
 	readonly #file: string;
-	#config: RunConfig | null = null;
+	#read: ReturnType<typeof configOf> | null = null;
 	#hasSaid = false;
 
 	constructor(at: At) {
@@ -100,15 +101,20 @@ export class WeeklyUse {
 		this.#file = join(at.repo.commonDir, "odin", "run-week.json");
 	}
 
-	get #run(): RunConfig {
-		this.#config ??= runConfig(this.#at.repo);
-		return this.#config;
+	get #config(): ReturnType<typeof configOf> {
+		this.#read ??= configOf(this.#at.repo);
+		return this.#read;
 	}
 
-	/** Whether a step of the setting could lower the number of features at all. */
+	/** Whether a reading could change anything: a step of the setting that lowers the
+	    number of features, or the share at which a night stops. */
 	get #canLower(): boolean {
-		const { max_features, weekly_limit } = this.#run;
-		return weekly_limit.steps.some((step) => step.max_features < max_features);
+		const { run, night } = this.#config;
+		const { max_features, weekly_limit } = run;
+		return (
+			night.stop_at_week_percent !== null ||
+			weekly_limit.steps.some((step) => step.max_features < max_features)
+		);
 	}
 
 	/** What the file holds. It is only a copy of what can be read again, so a damaged one
@@ -191,9 +197,22 @@ export class WeeklyUse {
 		if (week !== null) this.#keep({ ...kept, week, read_at: now });
 	}
 
+	/** Why a night starts nothing new: the share of the week that the developer set for that
+	    is used (`night.stop_at_week_percent`). Null while it is not, without a reading, or
+	    with nothing set. */
+	nightStop(): string | null {
+		const most = this.#config.night.stop_at_week_percent;
+		const week = most === null ? null : this.#kept().week;
+		if (most === null || week === null) return null;
+		const { percent, resetsAt } = week;
+		return percent < most || resetsAt <= this.#at.now()
+			? null
+			: `${Math.floor(percent)}% of the week's Claude usage is used, and night.stop_at_week_percent is ${most} (the week resets at ${dayText(resetsAt)})`;
+	}
+
 	/** How many features may be at work now, and the setting that says so. */
 	places(): Places {
 		const week = this.#canLower ? this.#kept().week : null;
-		return placesOf(week, this.#at.now(), this.#run);
+		return placesOf(week, this.#at.now(), this.#config.run);
 	}
 }

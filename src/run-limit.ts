@@ -16,7 +16,7 @@
 // Near Claude's weekly usage limit fewer may run (run-week.ts): the limit is then lower
 // than `run.max_features`, and may be 0.
 //
-// Importable: runConfig, maxFeatures, othersAt, startWithin, roomWithin, runningPaths,
+// Importable: configOf, maxFeatures, othersAt, startWithin, roomWithin, runningPaths,
 // featuresRun.
 
 import { basename, join } from "node:path";
@@ -24,7 +24,6 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import {
 	loadOdinConfig,
 	OdinConfigError,
-	type RunConfig,
 } from "../skills/_shared/odin-config.mjs";
 import { takeLock } from "./preserve-lock.ts";
 import { pidOf } from "./process-alive.ts";
@@ -37,10 +36,10 @@ import type { Repo } from "./status-git.ts";
 type Home = Pick<Repo, "commonDir" | "root">;
 type Lock = ReturnType<typeof takeLock>;
 
-/** The `run` settings for the repository of `repo`. */
-export const runConfig = (repo: Home): RunConfig => {
+/** `.odin/config.json` for the repository of `repo`: that of its main checkout. */
+export const configOf = (repo: Home): ReturnType<typeof loadOdinConfig> => {
 	try {
-		return loadOdinConfig(mainOf(repo) ?? repo.root).run;
+		return loadOdinConfig(mainOf(repo) ?? repo.root);
 	} catch (error) {
 		if (error instanceof OdinConfigError) throw new Stopped(error.message);
 		throw error;
@@ -48,7 +47,8 @@ export const runConfig = (repo: Home): RunConfig => {
 };
 
 /** `run.max_features` for the repository of `repo`. */
-export const maxFeatures = (repo: Home): number => runConfig(repo).max_features;
+export const maxFeatures = (repo: Home): number =>
+	configOf(repo).run.max_features;
 
 const newestOf = (log: RunLog): Newest | null => {
 	try {

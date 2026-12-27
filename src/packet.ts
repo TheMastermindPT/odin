@@ -47,7 +47,8 @@
 //   nothing goes to stdout and nothing is written to --out. Without the flag nothing
 //   is gated.
 // - A candidate packet is put on the review record (review-log.ts), so that the reports on
-//   it can be joined to its commit and contract; not one built with `--for-cross`. When it
+//   it can be joined to its commit and contract, and an intent packet so that they can be
+//   joined to the text they are of; not one built with `--for-cross`. When it
 //   cannot be, a `packet not recorded:` diagnostic says why.
 
 import { createHash } from "node:crypto";
@@ -111,7 +112,7 @@ import {
 	normativeOf,
 	trackedAt,
 } from "./packet-writeset.ts";
-import { recordPacket } from "./review-log.ts";
+import { recordIntent, recordPacket } from "./review-log.ts";
 
 const USAGE =
 	"odin packet --mode build|intent|candidate|scout --slice-file <path> [--slice <id>] [--base <rev>] [--candidate <rev>] [--patch <path>] [--evidence <path>]... [--graph <json>] [--trigger <reason>] [--seam-fit <line>] [--do-not-read <path>]... [--for-cross] [--out <path>]";
@@ -345,14 +346,17 @@ const writeOut = (
 	return path;
 };
 
-/** Puts a candidate packet on the review record (review-log.ts), but none for a model
-    elsewhere: why it could not, or null. */
+/** Puts a candidate or intent packet on the review record (review-log.ts), but none for a
+    model elsewhere: why it could not, or null. */
 const recordOf = (
 	{ options, located, revisions }: PacketModel,
 	rendered: Markdown,
 ): string | null => {
-	if (revisions === null || options.forCross) return null;
+	if (options.forCross) return null;
 	const { root, feature, slice } = located;
+	if (options.mode === "intent")
+		return recordIntent({ root, rendered }, slice.abs);
+	if (revisions === null) return null;
 	return recordPacket(
 		{ root, rendered },
 		{ feature, file: slice.abs, named: options.slice },

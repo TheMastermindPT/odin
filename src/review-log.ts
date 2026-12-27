@@ -7,10 +7,15 @@
 // A line that cannot be written is one diagnostic, `packet not recorded: <why>`: the
 // packet itself is built, and its reviews then read as not on record.
 //
-// Importable: recordPacket, recordFixPacket.
+// An intent packet has a line of its own, in a folder of its own, with the hash of the text
+// it shows: a night builds an unapproved contract only when the reviewers read the very
+// text that stands there (run-contract-read.ts).
+//
+// Importable: recordPacket, recordFixPacket, recordIntent, reviewedText.
 
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { reviewShard } from "../skills/_shared/review-record.mjs";
+import { intentShard, reviewShard } from "../skills/_shared/review-record.mjs";
 import { packetFacts } from "../skills/_shared/review-report.mjs";
 import { appendShardLine } from "../skills/_shared/shard-line.mjs";
 import {
@@ -21,11 +26,13 @@ import { fixRoundsIn } from "./acceptance-fixes.ts";
 import { gitProblem, runGit } from "./git.ts";
 import type { Revisions } from "./packet-input.ts";
 import type { AbsPath, Markdown, Rev, Slug } from "./packet-types.ts";
+import { normativeOf } from "./packet-writeset.ts";
 
-/** Appends a line of `fields` to the record of the worktree at `root`; null, or why it
-    could not. */
+/** Appends a line of `fields` to the shard of the worktree at `root`; null, or why it could
+    not. */
 const append = (
 	root: AbsPath,
+	shard: typeof reviewShard,
 	fields: () => { readonly kind: string },
 ): string | null => {
 	try {
@@ -37,7 +44,7 @@ const append = (
 		]);
 		if (!run.ok) throw new Error(gitProblem(run));
 		const [top = "", common = ""] = run.stdout.trim().split(/\r?\n/);
-		appendShardLine(reviewShard(common, top), {
+		appendShardLine(shard(common, top), {
 			schema: 1,
 			at: new Date().toISOString(),
 			mode: "candidate",
@@ -62,6 +69,24 @@ const contractId = (text: Markdown, named: string | undefined): string => {
 	return id;
 };
 
+/** The hash of what an intent packet shows of the slice file `text`: all that a reviewer
+    judges, so any later change of it makes another one. */
+export const reviewedText = (text: Markdown): string =>
+	createHash("sha256").update(normativeOf(text)).digest("hex");
+
+/** Records the intent packet `rendered` of the slice file at `file`: null, or why it could
+    not. */
+export const recordIntent = (
+	{ root, rendered }: Packet,
+	file: AbsPath,
+): string | null =>
+	append(root, intentShard, () => ({
+		kind: "intent-packet",
+		mode: "intent",
+		text_sha256: reviewedText(readFileSync(file, "utf-8")),
+		...packetFacts(rendered),
+	}));
+
 type Packet = {
 	readonly root: AbsPath;
 	readonly rendered: Markdown;
@@ -78,7 +103,7 @@ export const recordPacket = (
 	},
 	{ base, candidate }: Revisions,
 ): string | null =>
-	append(root, () => {
+	append(root, reviewShard, () => {
 		const text = readFileSync(slice.file, "utf-8");
 		const id = contractId(text, slice.named);
 		return {
@@ -99,7 +124,7 @@ export const recordFixPacket = (
 	full: Markdown,
 	{ prior, candidate }: { readonly prior: Rev; readonly candidate: Rev },
 ): string | null =>
-	append(root, () => ({
+	append(root, reviewShard, () => ({
 		kind: "fix-packet",
 		commit: candidate,
 		prior_commit: prior,

@@ -54,6 +54,8 @@ const mayRunFrom = (root: string, path: string, main: string | null): boolean =>
 export type GoOn = {
 	/** The command alone. */
 	readonly command: string;
+	/** The folder to give it from, when that is another one than the caller's; else null. */
+	readonly place: string | null;
 	/** The same in a sentence, with the place to give it from when that is another one. */
 	readonly words: string;
 };
@@ -70,10 +72,9 @@ export const goOnCommand = (
 	const flag = isSame(path, root) ? [] : [worktreeFlag(path)];
 	const command = ["odin run", ...flag, ...named].join(" ");
 	const main = mainOf(from);
-	const place = mayRunFrom(root, path, main)
-		? ""
-		: ` from the main checkout ${main}`;
-	return { command, words: `${command}${place}` };
+	const place = mayRunFrom(root, path, main) ? null : main;
+	const from_ = place === null ? "" : ` from the main checkout ${place}`;
+	return { command, place, words: `${command}${from_}` };
 };
 
 /** The linked worktree that `given` names, for a call from `here`. */

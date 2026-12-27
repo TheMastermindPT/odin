@@ -67,7 +67,10 @@ const PARITY = [
 			guidance: { mode: "shadow", stale_after: 1, root_stale_after: 5 },
 			architecture: { postgres_stats_env: "DATABASE_URL" },
 			facts: { shadow: true },
-			night: { offer_from: "23:00" },
+			night: {
+				...{ offer_from: "23:00", max_trials: 2 },
+				...{ stop_at_week_percent: 80, command_minutes: 300 },
+			},
 			run: {
 				max_features: 3,
 				weekly_limit: {

@@ -2,17 +2,21 @@
 // `<git-common-dir>/odin/run/<worktree>/`: the lock (preserve-lock.ts), the files of each
 // turn (`turns/`, run-launch.ts), and `steps.jsonl`, whose lines say
 //   starting  this turn of a session is about to start, for this step, in the worktree with
-//             this id (run-place.ts), with the labels of the answer it brings, if any;
+//             this id (run-place.ts), with the labels of the answer it brings, if any, and
+//             `night` when it was given the rules of the night (run-night.ts), and `back`
+//             when it is to take a change of the approved intent back (run-back.ts);
 //   ended     it ended this way (`finished`, or why it stopped); `undelivered` when what it
 //             brought never reached Claude; `acted` whether the session used a tool in it;
-//   asked     it ended with these questions to the developer;
+//   asked     it ended with these questions to the developer; `aside` when its session left
+//             them to the developer in the night;
 //   paused    it ended at Claude's usage limit, and the run waits until this time;
 //   command   this odin command ran, and how it ended.
 // A start and an end say the files that were uncommitted then, the run's own and the others
 // (`left`, run-uncommitted.ts); a line without it says nothing of them, so what an earlier
 // line says still stands.
 // An end says the tokens its turn used (`tokens`, and its cache reads `cached`; null
-// when unknown: run-usage.ts).
+// when unknown: run-usage.ts), and the commits that git told its session it made
+// (`commits`: run-commits.ts).
 // The newest turn decides what the next run does first: one with no end is followed
 // again, and one that asked waits for its answer. A question is answered when a later turn
 // of its session reached Claude: an undelivered one is dropped here, so the turn before it
@@ -49,9 +53,17 @@ export type Step = Turn & {
 export type Newest = {
 	readonly step: Step;
 	readonly ended: string | null;
+	/** When that was noted (ISO); null when it did not end, or the line does not say. */
+	readonly endedAt: string | null;
 	readonly asked: string | null;
 	/** When it asked (ISO); null when it did not, or the line does not say. */
 	readonly askedAt: string | null;
+	/** Whether its session left the question to the developer in the night (run-night.ts). */
+	readonly isAside: boolean;
+	/** Whether it was given the rules of the night. */
+	readonly isAtNight: boolean;
+	/** Whether it was told to take back what it changed in an approved intent (run-back.ts). */
+	readonly isBack: boolean;
 	/** The answer it brings to its session, or null. */
 	readonly answer: Kept | null;
 	/** The id of its worktree; null in a log of an earlier version. */
@@ -71,25 +83,34 @@ export type Newest = {
 /** What was uncommitted at a line; absent when git could not say. */
 type WithLeft = { readonly left?: Left };
 
+/** What an end says of the work of its turn. */
+type WithWork = WithLeft & {
+	readonly tokens?: number | null;
+	readonly cached?: number | null;
+	readonly commits?: readonly string[];
+};
+
 type Line =
-	| ({ readonly event: "starting"; readonly answer: Kept | null } & Step &
+	| ({
+			readonly event: "starting";
+			readonly answer: Kept | null;
+			readonly night?: true;
+			readonly back?: true;
+	  } & Step &
 			WithLeft)
 	| ({
 			readonly event: "ended";
 			readonly outcome: string;
 			readonly undelivered?: true;
 			readonly acted?: boolean;
-			readonly tokens?: number | null;
-			readonly cached?: number | null;
 	  } & Turn &
-			WithLeft)
+			WithWork)
 	| ({
 			readonly event: "asked";
 			readonly asked: string;
-			readonly tokens?: number | null;
-			readonly cached?: number | null;
+			readonly aside?: true;
 	  } & Turn &
-			WithLeft)
+			WithWork)
 	| ({ readonly event: "paused"; readonly until: string } & Turn)
 	| {
 			readonly event: "command";
@@ -164,13 +185,21 @@ const atEnd = (log: Log, line: Read): Log | null => {
 	if (line.event === "ended") {
 		const { acted } = line;
 		const hasActed = typeof acted === "boolean" ? acted : null;
-		const fields = { ended: String(line.outcome), hasActed, left };
+		const fields = {
+			...{ ended: String(line.outcome), endedAt: textOr(line.at) },
+			...{ hasActed, left },
+		};
 		return line.undelivered === true
 			? withoutNewest(log, fields)
 			: withEnd(log, fields);
 	}
 	return line.event === "asked" && typeof line.asked === "string"
-		? withEnd(log, { asked: line.asked, askedAt: textOr(line.at), left })
+		? withEnd(log, {
+				asked: line.asked,
+				askedAt: textOr(line.at),
+				isAside: line.aside === true,
+				left,
+			})
 		: null;
 };
 
@@ -188,9 +217,13 @@ const started = (log: Log, line: Read): Log => {
 	const newest: Newest = {
 		step: { id, turn, since, label, stage, next, key },
 		ended: null,
+		endedAt: null,
 		asked: null,
 		askedAt: null,
+		isAside: false,
 		answer: answerIn(line.answer),
+		isAtNight: line.night === true,
+		isBack: line.back === true,
 		place: textOr(line.place),
 		tried: Math.max(tried, turn),
 		isReached: true,

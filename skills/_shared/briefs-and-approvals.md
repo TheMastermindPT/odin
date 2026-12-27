@@ -101,7 +101,8 @@ the slice's `## Developer Context`:
 An added line there keeps the approval; run `odin approve check` on the file after it,
 which stamps the file again.
 With that line, implement asks nothing more about the build or about creating that
-branch and worktree. Ask for build authorization when the line is missing, when the
+branch and worktree. A trial of the night never has it, and that is no stop
+(`odin-commands.md`, **The Night**). Ask for build authorization when the line is missing, when the
 slice file or `intent.md` has a later approved copy, when the branch or the worktree is
 another one, or when a commit after the starting commit is not this slice's own. List
 those commits, the ones that change only `.odin/` left out:
@@ -123,6 +124,10 @@ Write it only from a yes to a question that named every slice of the feature. An
 about one slice covers that slice only: note it in that slice's `## Developer Context`,
 never write the feature line, and ask again for the next slice. An `intent.md` approved
 without the heading gets no line either; keep the answer in the slice file.
+
+While `odin night` is on, a session of `odin run` writes neither line: turning the night on
+allows its local commits, and a slice whose contract waits for approval is built only as a
+trial, on its own branch (`odin-commands.md`, **The Night**).
 
 ## Slice Candidate Acceptance
 
@@ -149,9 +154,13 @@ with the accepted combined commit.
 The proofs are what `odin next` asks of a built slice: a passing preflight at that
 commit, and every red and pin the preflight lists, proven. `data.owed` names each missing
 one with the command that makes it (`run`), or with the place in the list, from 0, of the
-one whose command makes it too (`settled_by`); making it is the agent's work. Run the call with
+one whose command makes it too (`settled_by`); making it is the agent's work. For a new
+slice with no preflight yet it names that alone, and the proofs once it ran; for one
+accepted before, all of them at once: run the preflight first, and stop there when it
+fails, since a fix is a new commit that owes every proof again. Run the call with
 `--check` before asking the developer (put every sentence of its `data.decision_notes` in
-the question, such as the rows of a table that were red): it answers `ready` or the same refusal, and writes
+the question, such as the rows of a table that were red; `odin-commands.md`, **Next Step**,
+says what to do when they do not fit): it answers `ready` or the same refusal, and records
 nothing. A slice whose own commit is followed only by judged commits (later slices with a
 passing preflight, fix commits with their `fix<N>` contract proven) keeps its proofs; an
 amended or rebased commit owes them again, and so does a contract changed since its
@@ -163,7 +172,12 @@ A proof that cannot be made here never stops the developer, but only they can le
 `--unproven "<why>"` is refused first and prints the exact question in `data.question`.
 Ask it word for word. Only a fresh answer to that text with `Accept without proof` lets
 the same call record, and the record keeps the gap and the reason (`unproven`), which
-`odin status` shows. The same call covers a red whose test passes without the
+`odin status` shows. Before you ask, show the developer in a message every sentence of
+`data.decision_notes` and every test that ran and failed, with its file and failure. When
+many proofs are missing the question is shortened: what never ran is cut first, and the
+question names the file that holds the whole list; take the message from that file. Ask the
+question as it is, with the path in it. Never shorten a question yourself: an answer to
+other words does not count. The file goes once the acceptance is recorded. The same call covers a red whose test passes without the
 slice's code (`not-red (passed)`) and is right to, such as one that says what must not
 happen. First check whether the test can be written to fail without the code (for
 example, by also asserting what must show); use `--unproven` only when it honestly

@@ -64,7 +64,14 @@ const optionLine = (option: unknown, index: number): string => {
 const questionLines = (asked: unknown): readonly string[] => {
 	const { question, options } = Object(asked) as Fields;
 	const lines = Array.isArray(options) ? options.map(optionLine) : [];
-	return [` ? ${plain(String(question ?? JSON.stringify(asked)))}`, ...lines];
+	const [first = "", ...more] = String(question ?? JSON.stringify(asked)).split(
+		"\n",
+	);
+	return [
+		` ? ${plain(first)}`,
+		...more.map((line) => `   ${plain(line)}`),
+		...lines,
+	];
 };
 
 /** The questions `asked` as the lines a person reads. */

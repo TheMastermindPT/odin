@@ -176,8 +176,8 @@ active slice and counts as reopening the approach, starting the new cap once. A
 second switch on the same slice is not started: stop and ask the developer with the
 cap choices below.
 Splitting a slice is no new approach: each new slice inherits the rounds already
-spent on the source (1 spent leaves 1; 2 spent hits the stop below first), so splitting
-is no way round the stop.
+spent on the source (1 spent leaves 1; 2 spent hits the stop first).
+The rules of the night, where told, replace these stops.
 After 2 fix rounds, with a blocker still open or its fix read by no review, stop
 and ask the developer with `ask_user_question`, presenting it and the choices: one more fix round, accept the
 post-round fixes as residual risk, pause, or reopen the approach (route the

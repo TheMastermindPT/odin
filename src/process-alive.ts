@@ -3,7 +3,7 @@
 // queue-slots.ts). The system gives a pid out again later, so a yes only says that some
 // process has it now; startOf tells which one, at the price of starting a program.
 //
-// Importable: pidOf, isPidAlive, startOf.
+// Importable: pidOf, isPidAlive, startOf, ranAt.
 
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -50,4 +50,16 @@ export const startOf = (pid: number): number | null => {
 	});
 	const start = Date.parse((stdout ?? "").trim());
 	return Number.isNaN(start) ? null : start;
+};
+
+/** How far the system's start time of a process may be off. */
+const START_SLACK_MS = 2_000;
+
+/** Whether the process that has `pid` now ran at `time` (ms) already, so that it is the one
+    that was meant then; null when nobody can tell. */
+export const ranAt = (pid: number, time: number): boolean | null => {
+	if (!isPidAlive(pid)) return false;
+	const start = startOf(pid);
+	if (start === null || Number.isNaN(time)) return null;
+	return start <= time + START_SLACK_MS;
 };

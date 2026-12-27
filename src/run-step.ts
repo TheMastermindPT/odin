@@ -15,7 +15,7 @@ import { shellWords } from "../skills/_shared/shell-word.mjs";
 import type { Command, Envelope, ExitCode } from "./contract.ts";
 import { validate } from "./json-schema-check.ts";
 import { nextCommand } from "./next.ts";
-import type { Where } from "./next-parts.ts";
+import { SUPPOSED, type Where } from "./next-parts.ts";
 import { PICK_FEATURE } from "./next-scope.ts";
 import { BASE_MARK, type Step } from "./next-state.ts";
 import { preflightCommand } from "./preflight.ts";
@@ -26,9 +26,14 @@ import { suiteRun } from "./run-suite.ts";
 export class Stopped extends Error {
 	override name = "Stopped";
 	readonly detail: readonly string[];
-	constructor(why: string, detail: readonly string[] = []) {
+	/** Whether a session broke off for want of a connection (run-outage.ts). */
+	outage: "known" | "words" | null = null;
+	/** The command that comes next, when it is known. */
+	readonly next: string | undefined;
+	constructor(why: string, detail: readonly string[] = [], next?: string) {
 		super(why);
 		this.detail = detail;
+		this.next = next;
 	}
 }
 
@@ -61,6 +66,7 @@ export const STATES: { readonly [state: string]: readonly Starter[] } = {
 	"gate-broken": PERSON,
 	"more-or-finish": PERSON,
 	"new-or-old-work": PERSON,
+	"night-choice": PERSON,
 	"pr-confirm": PERSON,
 	"preflight-failed": AGENT,
 	"preflight-owed": ["command"],
@@ -123,8 +129,23 @@ export type Plan = (
 	/** The files that a yes to an approval stop covers, from the home of `.odin/`; absent
 	    for any other step. */
 	readonly toApprove?: readonly string[];
+	/** The records that decide the step, as `odin next` names them. */
+	readonly evidence: readonly string[];
 	/** What the developer must see before they accept, as `odin next` lists it. */
 	readonly decisionNotes: readonly string[];
+	/** After a night: what the slice does and how to try it, which its question begins
+	    with; null for none. */
+	readonly lead: string | null;
+	/** What `odin next` was asked to suppose for it (next.ts); empty by day. */
+	readonly supposed: readonly string[];
+	/** The product choices of the night that come before the developer's yes, by number:
+	    those they said nothing of, and those they turned round (night-notes.ts). */
+	readonly choices: {
+		readonly open: readonly number[];
+		readonly turned: readonly number[];
+	};
+	/** What the session of the step is told besides its call; absent for nothing. */
+	readonly told?: string;
 	/** The same for two answers that are the same step. */
 	readonly key: string;
 	/** Which of two bases the step counts from, when one was passed over. */
@@ -137,7 +158,12 @@ export type Plan = (
 const SUITE_OWED = "suite-owed";
 
 /** A checked answer: its data, with its `next`. */
-type Data = Where & Step & { readonly decision_notes: readonly string[] };
+type Data = Where &
+	Step & {
+		readonly decision_notes: readonly string[];
+		readonly night_choices?: Plan["choices"];
+		readonly night_lead?: string;
+	};
 
 const unknown = (why: string): Stopped =>
 	new Stopped(`odin run does not know this answer of odin next: ${why}`);
@@ -220,6 +246,11 @@ const baseNote = ({ diagnostics }: Envelope): string | null =>
 		.find((line) => line.startsWith(BASE_MARK))
 		?.slice(BASE_MARK.length) ?? null;
 
+const supposedIn = ({ diagnostics }: Envelope): string[] =>
+	diagnostics
+		.filter((line) => line.startsWith(SUPPOSED))
+		.map((line) => line.slice(SUPPOSED.length));
+
 /** The slice of the step: the one `odin next` is at, or the one that has no file yet and
     is only named at the end of its design call; null for a step of the whole feature. */
 const sliceOf = ({ slice, state, next }: Data): string | null => {
@@ -247,7 +278,11 @@ export const planOf = (answer: Answer): Plan => {
 		feature,
 		slice_file,
 		...toApproveOf(data),
+		evidence: gate?.evidence ?? [],
 		decisionNotes: data.decision_notes,
+		supposed: supposedIn(answer.envelope),
+		lead: data.night_lead ?? null,
+		choices: data.night_choices ?? { open: [], turned: [] },
 		label: [feature ?? scope, sliceOf(data)]
 			.filter((part) => part !== null)
 			.join(" "),

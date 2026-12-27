@@ -14,7 +14,7 @@
 // cwdPath is a folder in the form a process started there reads as its cwd: physical on
 // POSIX, longPath on Windows.
 //
-// Importable: realPath, realPosix, realArg, longPath, cwdPath, useRealCwd,
+// Importable: realPath, realPosix, realArg, shownPath, longPath, cwdPath, useRealCwd,
 // isNetworkPath. Pure Node built-ins.
 
 import { lstatSync, realpathSync } from "node:fs";
@@ -24,6 +24,7 @@ import {
 	isAbsolute,
 	join,
 	parse,
+	relative,
 	resolve,
 	sep,
 } from "node:path";
@@ -67,6 +68,13 @@ export const realPosix = (path) => realPath(path).replaceAll("\\", "/");
     part kept as given, as before (a link inside the repository stays a link). */
 export const realArg = (path, base = process.cwd()) =>
 	isAbsolute(path) ? realPath(path) : resolve(base, path);
+
+/** How a text for readers on other computers names the file `path` (absolute, or from the
+    cwd): from the folder `top` on, or only its name when it lies outside `top`. */
+export const shownPath = (path, top) => {
+	const rel = relative(realPath(top), realPath(path)).replaceAll("\\", "/");
+	return isAbsolute(rel) || rel.startsWith("../") ? basename(path) : rel;
+};
 
 /** The long name of the entry `at` (named `part` in its folder): a link, or an entry
     that cannot be read, keeps `part`. */

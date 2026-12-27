@@ -92,9 +92,11 @@ describe("odin night on, off and alone", () => {
 			expect(exitCode).toBe(0);
 			expect(untilOf(repo)).toEqual(new Date(2026, 11, 24, 8, 0));
 			expect(text).toMatch(/^The night is on until 08:00/);
-			expect(text).toContain("odin night list");
-			expect(text).toContain("odin night off");
-			expect(text.match(/must not go to sleep/g)).toHaveLength(1);
+			// Until when, what moves (nothing here), and where the rest is.
+			expect(text.trimEnd().split("\n")).toHaveLength(3);
+			expect(text.trimEnd()).toMatch(
+				/must not go to sleep.*odin night --help$/,
+			);
 			expect(night(wt).text).toMatch(/^The night is on until 08:00/);
 			clock(7, 59, 24);
 			expect(dataOf(repo).state).toBe("on");
@@ -216,11 +218,12 @@ describe("odin night on, off and alone", () => {
 	);
 
 	it(
-		"says what the night does not cover",
+		"--help says what the night does not cover, and where its list is",
 		() => {
-			const repo = repoAt();
-			clock(23);
-			const { text } = night(repo, "on");
+			const { text } = night(repoAt(), "--help");
+			expect(text).toContain("odin night list");
+			expect(text).toContain("odin night off");
+			expect(text).toContain("Without --cross no second model is asked");
 			expect(text).toContain("Claude Code's own permission prompts");
 			expect(text).toContain("bare repository");
 			expect(text).not.toContain("no window waits");
@@ -229,7 +232,7 @@ describe("odin night on, off and alone", () => {
 	);
 
 	it(
-		"introduces the night the first time this person turns it on, and in --help",
+		"introduces the night in --help, and does not repeat it each evening",
 		() => {
 			clock(23);
 			const intro = [
@@ -241,15 +244,36 @@ describe("odin night on, off and alone", () => {
 				"and other GitHub actions, sends to another model, and Claude's questions",
 				"Claude Code's own permission prompts can still stop a window",
 			];
-			const first = night(repoAt(), "on").text;
-			const again = night(repoAt(), "on").text;
+			const on = night(repoAt(), "on").text;
 			const { text } = night(repoAt(), "--help");
 			for (const part of intro) {
-				expect.soft(first).toContain(part);
-				expect.soft(again).not.toContain(part);
+				expect.soft(on).not.toContain(part);
 				expect.soft(text).toContain(part);
 			}
-			expect(first).toContain("in their language");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"lets sessions send to a second model only with --cross, for that night alone, and says which",
+		() => {
+			const repo = repoAt();
+			clock(23);
+			expect(night(repo, "on").text).not.toContain("second model");
+			expect(dataOf(repo).cross).toBe(false);
+			const { text } = night(repo, "on", "--cross");
+			expect(text).toContain("may send to the second model tonight");
+			expect(dataOf(repo).cross).toBe(true);
+			night(repo, "off");
+			expect(dataOf(repo).cross).toBe(false);
+			expect(broken(repo, "off", "--cross")).toContain("--cross");
+			night(repo, "on");
+			expect(dataOf(repo).cross).toBe(false);
+			// A session that odin run started cannot let itself.
+			vi.stubEnv("ODIN_RUN", "1");
+			for (const args of [["on", "--cross"], ["off"]])
+				expect(broken(repo, ...args)).toContain("the developer does");
+			expect(dataOf(repo)).toMatchObject({ state: "on", cross: false });
 		},
 		TIMEOUT,
 	);

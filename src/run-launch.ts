@@ -4,8 +4,8 @@
 // goes on also when a terminal or an agent that closes stops the run's whole process
 // tree. Then it reads `<base>.json` (the arguments, the prompt
 // and the folder), runs `claude` until that ends, and leaves
-//   <base>.jsonl   a first line `odin_start` with its pid, what `claude` printed (one JSON
-//                  event a line), and a last line `odin_exit` with how it ended;
+//   <base>.jsonl   a first line `odin_start` with its pid and the time, what `claude`
+//                  printed (one JSON event a line), and a last line `odin_exit` with how it ended;
 //   <base>.err     what `claude` printed on stderr.
 // It runs below normal priority, and so does all that `claude` starts: the programs of
 // the developer go first (run-priority.ts).
@@ -41,7 +41,7 @@ const runTurn = (base: string): void => {
 	rmSync(`${base}.json`);
 	writeSync(
 		out,
-		`${JSON.stringify({ type: "odin_start", pid: process.pid })}\n`,
+		`${JSON.stringify({ type: "odin_start", pid: process.pid, at: Date.now() })}\n`,
 	);
 	const run = spawnToolSync("claude", args, {
 		cwd,

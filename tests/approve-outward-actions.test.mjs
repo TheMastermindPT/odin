@@ -361,18 +361,19 @@ const FAILED_CD = [
 		event: psIn(FX.ok),
 	},
 	// W4 CR4 H2: a commit is gated in every place it may run. From the
-	// unapproved `main`, a failed change commits there.
+	// unapproved `main`, a failed change commits there. (`pnpm build` may remove
+	// the folder; approve-outward-sure-cd.test.mjs has the changes that cannot fail.)
 	{
 		cases: [
-			`cd ${quoted(FX.ok)} ; git commit -m x`,
-			`cd ${quoted(FX.ok)}\ngit commit -m x`,
-			`cd ${quoted(FX.ok)} && true ; git commit -m x`,
+			`pnpm build ; cd ${quoted(FX.ok)} ; git commit -m x`,
+			`pnpm build\ncd ${quoted(FX.ok)}\ngit commit -m x`,
+			`pnpm build ; cd ${quoted(FX.ok)} && true ; git commit -m x`,
 		],
 		prefix: COMMIT_GATE,
 		event: in_(FX.main),
 	},
 	{
-		cases: [`Set-Location ${quoted(FX.ok)}; git commit -m x`],
+		cases: [`pnpm build; Set-Location ${quoted(FX.ok)}; git commit -m x`],
 		prefix: COMMIT_GATE,
 		event: psIn(FX.main),
 	},
@@ -394,7 +395,7 @@ const FAILED_CD = [
 		event: in_(FX.plain),
 	},
 	{
-		cases: [`cd ${quoted(FX.ok)} ; git commit -m x`],
+		cases: [`pnpm build ; cd ${quoted(FX.ok)} ; git commit -m x`],
 		prefix: BROKEN,
 		event: in_(FX.missing),
 	},

@@ -1,5 +1,6 @@
-// night.ts: `odin night [on [--from <HH:MM>] [--until <HH:MM>] | later | told | off |
-// list [--clear <n>|all]]`. While the night is on, nobody is there to answer: Odin's approval
+// night.ts: `odin night [on [--from <HH:MM>] [--until <HH:MM>] [--cross] | later | told |
+// off | list [--clear <n>|all] | took ... | choices]`. `took` and `choices` are the choices
+// that sessions of `odin run` take at night without the developer (night-took.ts). While the night is on, nobody is there to answer: Odin's approval
 // hook (hooks/_night-answer.mjs) denies what it would ask and puts what leaves the computer
 // on a list (skills/_shared/night.mjs), and hooks/night-question.mjs does the same with the
 // questions an agent asks. Claude Code's own permission prompts are not covered. Without a
@@ -13,9 +14,9 @@
 // and `off` brings back the normal questions.
 //
 // `later` is the answer "Later" to the offer of the night (hooks/offer-night.mjs), or what
-// Claude runs when it is not sure that the developer is there. The first `on` of this person
-// on this computer prints the introduction (night-intro.mjs), unless `told` reported that an
-// offer showed it.
+// Claude runs when it is not sure that the developer is there. `told` reports that an
+// offer showed the introduction (night-intro.mjs); `--help` always has it. `on` says only
+// what tonight is about: until when, what moves, what to start, and what stands in the way.
 //
 // `list` runs nothing. Exit 0; 1 when a file of the night cannot be read, which is named; 2
 // for a call that cannot run. Each call prints plain text; `--get` gives the data.
@@ -25,6 +26,7 @@
 import { mkdirSync, rmSync } from "node:fs";
 import {
 	clearFolder,
+	nightAround,
 	nightDir,
 	nightHome,
 	postponed,
@@ -33,11 +35,7 @@ import {
 	stateFile,
 	stateText,
 } from "../skills/_shared/night.mjs";
-import {
-	INTRO,
-	introduceOnce,
-	noteIntroduced,
-} from "../skills/_shared/night-intro.mjs";
+import { INTRO, noteIntroduced } from "../skills/_shared/night-intro.mjs";
 import {
 	offerFile,
 	offerLater,
@@ -62,20 +60,24 @@ import {
 } from "./contract.ts";
 import { gitTop } from "./git.ts";
 import { ITEM_SCHEMA, listText, nightItems } from "./night-list.ts";
+import { OUTLOOK_SCHEMA, outlookLines, outlookOf } from "./night-outlook.ts";
+import { choicesText, TOOK_OPTIONS, tookChoice } from "./night-took.ts";
 import { aroundText, NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
 
 const USAGE =
-	"odin night | odin night on [--from <HH:MM>] [--until <HH:MM>] | odin night later|told|off | odin night list [--clear <n>|all]";
+	"odin night | odin night on [--from <HH:MM>] [--until <HH:MM>] [--cross] | odin night later|told|off|choices | odin night list [--clear <n>|all] | odin night took --slice <id> --kind product|finding|procedure --what <text> --took <text> --instead <text>... --why <text> --undo <text> [--rests-above yes|no]";
 
 const OPTIONS = {
 	from: { type: "string" },
 	until: { type: "string" },
 	clear: { type: "string" },
+	cross: { type: "boolean" },
+	...TOOK_OPTIONS,
 } as const;
 
 type OptionName = keyof typeof OPTIONS;
-type Values = { readonly [K in OptionName]?: string | undefined };
+type Values = ReturnType<typeof parseCall<typeof OPTIONS>>["values"];
 
 /** The repository whose night the call is about, by its git common dir, and the folder of
     the call. */
@@ -177,21 +179,31 @@ const stateOf = ({ common }: Home): string => {
 
 const LONGEST = `12 hours is the longest a night lasts, and ${MORNING} is further away.`;
 
+const CROSS_ON =
+	"Sessions of odin run may send to the second model tonight, after the usual check for secrets.";
+/** The end of `odin night on`: all that is not about tonight stands in the help. */
+const MORE =
+	"The computer must not go to sleep. What the night does, never does and leaves to you: odin night --help";
+
+/** What the help says beside the introduction. */
 const REMINDERS = [
-	"- What it postpones, and the questions it keeps for you: odin night list. End it with odin night off",
-	"- Still waiting for you: Claude Code's own permission prompts, and everything in a window whose folder is outside this repository and its submodules, or is the folder of a bare repository.",
+	"What it postpones, and the questions it keeps for you: odin night list. End it with odin night off.",
+	"Without --cross no second model is asked: its reviews are left out and said to be.",
+	"Still waiting for you: everything in a window whose folder is outside this repository and its submodules, or is the folder of a bare repository.",
 	"The computer must not go to sleep: nothing goes on while it does.",
 ];
 
-const introLines = (intro: readonly string[]): string[] =>
-	intro.length === 0
-		? []
-		: [
-				"What the night does, said once (odin night --help says it again). An agent that ran this tells it to the developer, in their language:",
-				...intro.map((line) => `- ${line}`),
-			];
+/** A session of `odin run` works by the night that the developer set, so it changes none:
+    it could else let itself send to a second model. */
+const refuseSession = (): void => {
+	if (process.env.ODIN_RUN === "1")
+		throw new Error(
+			"a session of odin run does not turn the night on or off: the developer does",
+		);
+};
 
 const turnOn = (home: Home, values: Values): CommandResult => {
+	refuseSession();
 	const now = new Date();
 	const { start, end, isCut } = spanOf(values, now);
 	if (values.from !== undefined && readNight(home.common).on)
@@ -200,15 +212,35 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 		);
 	mkdirSync(nightDir(home.common), { recursive: true });
 	clearFolder(stateFile(home.common));
-	replaceFile(stateFile(home.common), stateText(start, end));
-	return said(home, {
+	const cross = values.cross === true;
+	replaceFile(stateFile(home.common), stateText(start, end, { cross }));
+	const { outlook, lines } = tonight(home, start);
+	const result: object = said(home, {
 		summary: stateOf(home),
 		more: [
 			...(isCut ? [LONGEST] : []),
-			...introLines(introduceOnce(process.env, home.cwd)),
-			...REMINDERS,
+			...(cross ? [CROSS_ON] : []),
+			...lines,
+			MORE,
 		],
 	});
+	const data = { ...nightView(home.common), outlook };
+	return { ...result, data } as CommandResult;
+};
+
+/** What the night will move (night-outlook.ts). The night is on by then, so what cannot be
+    told is a line, never a failure of the call. */
+const tonight = ({ cwd }: Home, start: Date) => {
+	try {
+		const outlook = outlookOf(gitTop(cwd), process.env, start);
+		return { outlook, lines: outlookLines(outlook) };
+	} catch (error) {
+		const why = error instanceof Error ? error.message : String(error);
+		return {
+			outlook: [],
+			lines: [`What moves tonight cannot be told: ${why}`],
+		};
+	}
 };
 
 /** Removes `file`, or an empty folder in its place. */
@@ -218,6 +250,7 @@ const removeFile = (file: string): void => {
 };
 
 const turnOff = (home: Home): CommandResult => {
+	refuseSession();
 	const { until, problem } = readNight(home.common);
 	nightDir(home.common);
 	removeFile(stateFile(home.common));
@@ -335,6 +368,31 @@ const list = (home: Home, { clear }: Values): CommandResult => {
 	});
 };
 
+/** A session says what it chose without the developer (night-took.ts): also after the end
+    of the night when its turn began in it (run-host.ts), or that choice would be lost. */
+const took = (home: Home, values: Values): CommandResult => {
+	const isOn =
+		nightAround(home.common).on || process.env.ODIN_RUN_NIGHT === "1";
+	if (!isOn)
+		throw new Error(
+			"the night is off, so the developer decides: ask them, and record nothing here",
+		);
+	const { n, slice } = tookChoice(home.common, home.cwd, values);
+	return said(home, {
+		summary: `Choice #${n} is kept: the developer reads it in the question about ${slice}. It is no approval and no acceptance.`,
+		more: [],
+	});
+};
+
+const choices = (home: Home): CommandResult => {
+	const { lines, isWhole } = choicesText(home.common);
+	return said(home, {
+		summary: `Choices taken in the night without the developer: ${lines.length}.`,
+		more: lines,
+		exitCode: isWhole ? 0 : 1,
+	});
+};
+
 type Action = {
 	/** The options that go with it. */
 	readonly takes: readonly OptionName[];
@@ -344,11 +402,13 @@ type Action = {
 const SHOW: Action = { takes: [], run: show };
 
 const ACTIONS: ReadonlyMap<string, Action> = new Map([
-	["on", { takes: ["from", "until"], run: turnOn }],
+	["on", { takes: ["from", "until", "cross"], run: turnOn }],
 	["later", { takes: [], run: askLater }],
 	["told", { takes: [], run: noteTold }],
 	["off", { takes: [], run: turnOff }],
 	["list", { takes: ["clear"], run: list }],
+	["took", { takes: Object.keys(TOOK_OPTIONS) as OptionName[], run: took }],
+	["choices", { takes: [], run: choices }],
 ]);
 
 const actionOf = (word: string | undefined): Action => {
@@ -362,17 +422,22 @@ export const nightCommand: Command = {
 	summary:
 		"While you sleep: deny what Odin's approval hook and an agent would ask, and keep pushes, pull requests and questions on a list for the morning; ends by itself, after 12 hours at most.",
 	usage: USAGE,
-	details: INTRO,
+	details: [...INTRO, ...REMINDERS],
 	judges: false,
 	dataSchema: schema.object(
-		{ ...NIGHT_PROPERTIES, items: schema.array(ITEM_SCHEMA) },
+		{
+			...NIGHT_PROPERTIES,
+			items: schema.array(ITEM_SCHEMA),
+			/** Of `on`: what will move, and what not (night-outlook.ts). */
+			outlook: OUTLOOK_SCHEMA,
+		},
 		Object.keys(NIGHT_PROPERTIES),
 	),
 	run: (args, { cwd }): CommandResult => {
 		const { values, positionals } = parseCall(args, OPTIONS);
 		if (positionals.length > 1) requirePositionals(positionals, 1, "a word");
 		const { takes, run } = actionOf(positionals[0]);
-		for (const name of ["from", "until", "clear"] as const)
+		for (const name of Object.keys(OPTIONS) as OptionName[])
 			if (values[name] !== undefined && !takes.includes(name))
 				throw new UsageError(`--${name} does not go with this call`);
 		return run(homeOf(cwd), values);

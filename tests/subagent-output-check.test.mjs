@@ -7,7 +7,14 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+	closeSync,
+	mkdirSync,
+	mkdtempSync,
+	openSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -24,14 +31,29 @@ const HOOK = join(
 	"subagent-output-check.mjs",
 );
 
-const runHook = (repo, stdin) =>
-	spawnSync("node", [HOOK], {
+// On GitHub's macOS a 200 KB event sent through spawnSync's pipe now and then never ends, so
+// the event comes from a file. Vitest cannot stop a spawnSync: a hook that hangs is ended
+// here, and the error names the input that it hung on.
+const runHook = (repo, stdin) => {
+	const file = join(repo, "event.json");
+	writeFileSync(file, JSON.stringify(stdin));
+	const event = openSync(file, "r");
+	const run = spawnSync("node", [HOOK], {
 		cwd: repo,
-		input: JSON.stringify(stdin),
 		encoding: "utf-8",
-		stdio: "pipe",
+		stdio: [event, "pipe", "pipe"],
 		env: { ...process.env, ODIN_AGENTS_DIR: join(repo, "agents") },
+		timeout: scaled(60_000),
+		killSignal: "SIGKILL",
 	});
+	closeSync(event);
+	assert.equal(
+		run.error,
+		undefined,
+		`the hook did not end on ${JSON.stringify(stdin).slice(0, 300)}`,
+	);
+	return run;
+};
 
 const mkAgent = (repo, name, effort) => {
 	mkdirSync(join(repo, "agents"), { recursive: true });

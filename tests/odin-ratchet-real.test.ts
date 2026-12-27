@@ -35,7 +35,7 @@ describe("the real ast-grep is part of the gate", () => {
 			"utf-8",
 		);
 		expect(ci).toMatch(
-			/- run: pnpm test\n\s+env:\n(?:\s+\w+: "1"\n)*\s+ODIN_REQUIRE_AST_GREP: "1"/,
+			/- run: pnpm test(?: --shard=.+)?\n\s+env:\n(?:\s+\w+: "1"\n)*\s+ODIN_REQUIRE_AST_GREP: "1"/,
 		);
 	});
 

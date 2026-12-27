@@ -49,7 +49,10 @@ export declare const recordApproval: (
 	artifact: string,
 	slices?: readonly string[],
 	root?: string,
-	clock?: { readonly now?: number; readonly windowMs?: number },
+	clock?: {
+		readonly now?: number;
+		readonly windowMs?: number;
+	},
 ) => ApprovalResult;
 export declare const approvalFile: (file: string, cwd?: string) => string;
 

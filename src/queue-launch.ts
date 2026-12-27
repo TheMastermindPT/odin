@@ -7,6 +7,7 @@
 // It ends the command's whole process tree when
 //   - the `odin queue` that asked for it is gone: killed, or its terminal closed. Nobody
 //     told the command then, so its tree is stopped at once;
+//   - it ran longer than the call allows (queue-limit.ts);
 //   - it gets a signal itself. A Ctrl+C or a closed terminal reaches the command too, so
 //     the command first gets a moment to end in its own way.
 // The slot counts as held as long as this process runs, so the next command starts only
@@ -33,7 +34,7 @@ const GRACE_MS = 2_000;
 
 const [, , base = ""] = process.argv;
 const parent = process.ppid;
-const { owner, held, command, cwd } = JSON.parse(
+const { owner, held, command, timeLimit, cwd } = JSON.parse(
 	readFileSync(`${base}.json`, "utf-8"),
 ) as Call;
 drop(`${base}.json`);
@@ -86,6 +87,9 @@ const guard = (pid: number): void => {
 	setInterval(() => {
 		if (isAlone()) stop(pid, "odin queue was killed", 0);
 	}, OWNER_MS);
+	if (timeLimit === null) return;
+	const why = `it ran longer than its limit of ${timeLimit / 60_000} min (--time-limit) and was ended`;
+	setTimeout(() => stop(pid, why, 0), timeLimit);
 };
 
 /** cmd.exe goes to the Windows folder when it cannot work in its own, and runs the

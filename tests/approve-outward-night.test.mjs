@@ -486,6 +486,26 @@ describe("the night is on: every other question", () => {
 	);
 
 	it(
+		"a commit after a cd that cannot fail is judged only where it lands, as by day",
+		() => {
+			const w = world();
+			const off = initRepo(`${w.dir}/off`, { odin: true });
+			nightFor(off, 2);
+			const commit = (to) => `cd "${to}"; git commit -m x`;
+			expect(bash(w, commit(w.repo), { cwd: off })).toBeNull();
+			const denied = bash(w, commit(off));
+			expect(denied.decision).toBe("deny");
+			expect(denied.reason).toContain("commit off an approved branch");
+			// One that may fail leaves two places, and one of them is not approved.
+			const unsure = `cd "${w.repo}/none"; git commit -m x`;
+			expect(bash(w, unsure, { cwd: off }).decision).toBe("deny");
+			expect(listed(w.repo)).toEqual([]);
+			expect(listed(off)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"does not touch what the hook lets pass today",
 		() => {
 			const w = world();
@@ -566,7 +586,6 @@ describe("in a session of odin run", () => {
 				"git switch -c feat/new",
 				"git worktree add ../n",
 				"gh pr checkout 5",
-				"git $CMD",
 				"echo x > .git/hooks/pre-push",
 			])
 				expect.soft(bash(w, command, { env }), command).toBeNull();
@@ -576,13 +595,57 @@ describe("in a session of odin run", () => {
 	);
 
 	it(
-		"stays silent with the night off or its state unreadable",
+		"denies a command that it cannot read, as in a window: it may push",
+		() => {
+			const w = world();
+			const env = { ODIN_RUN: "1" };
+			const denied = bash(w, "git $CMD", { env });
+			expect(denied?.decision).toBe("deny");
+			expect(denied?.reason).toContain("Write the command in plain words");
+			expect(denied).toEqual(bash(w, "git $CMD"));
+			expect(listed(w.repo)).toEqual([]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"lets the second model through only when the developer said so for this night, and nothing beside it",
+		() => {
+			const w = world();
+			const env = { ODIN_RUN: "1" };
+			const denied = bash(w, "odin cross run --role review", { env });
+			expect(denied.decision).toBe("deny");
+			expect(denied.reason).toContain("Go on without the second model");
+			const state = JSON.parse(stateFor(2));
+			writeState(w.repo, JSON.stringify({ ...state, cross: true }));
+			expect(bash(w, "odin cross run --role review", { env })).toBeNull();
+			for (const command of [
+				"odin cross run --role review && git push",
+				"gh pr create --fill",
+			])
+				expect.soft(bash(w, command, { env })?.decision, command).toBe("deny");
+			// Of a window nobody said so.
+			expect(bash(w, "odin cross run --role review").decision).toBe("deny");
+			writeState(w.repo, JSON.stringify({ ...state, cross: "yes" }));
+			expect(bash(w, "odin cross run", { env }).decision).toBe("deny");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"stays silent with the night off, but denies what leaves the computer when its state cannot be read",
 		() => {
 			const w = world({ night: null });
 			const env = { ODIN_RUN: "1" };
 			expect(bash(w, "git push", { env })).toBeNull();
+			expect(bash(w, "git $CMD", { env })).toBeNull();
 			writeState(w.repo, "{");
-			expect(bash(w, "git push", { env })).toBeNull();
+			const denied = bash(w, "git push", { env });
+			expect(denied?.decision).toBe("deny");
+			expect(denied?.reason).toMatch(/cannot be told.*state\.json/);
+			expect(bash(w, "git $CMD", { env })?.decision).toBe("deny");
+			expect(bash(w, "git commit -m x", { env })).toBeNull();
+			expect(listed(w.repo).map((l) => l.command)).toEqual(["git push"]);
 		},
 		TIMEOUT,
 	);

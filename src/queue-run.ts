@@ -38,6 +38,8 @@ export type Call = {
 	/** The turn the command runs in; null when it runs inside another one's. */
 	readonly held: TurnPath | null;
 	readonly command: readonly [string, ...string[]];
+	/** How long the command may run (ms); null for as long as it likes. */
+	readonly timeLimit: number | null;
 	/** Where the command runs. */
 	readonly cwd: string;
 };
@@ -87,12 +89,14 @@ const stopRest = (base: string): void => {
 };
 
 /** Runs `command` in `cwd` on this process's own stdin, stdout and stderr. */
-export const runThere = ({ root, cwd, env, held, command }: There): Ended => {
+export const runThere = ({ root, env, ...asked }: There): Ended => {
+	const { cwd, held } = asked;
 	const calls = join(root, "calls");
 	mkdirSync(calls, { recursive: true, mode: 0o700 });
 	const id = `${process.pid}-${randomBytes(4).toString("hex")}`;
 	const base = join(calls, id);
-	const call: Call = { owner: process.pid, held, command, cwd };
+	const { command, timeLimit } = asked;
+	const call: Call = { owner: process.pid, held, command, timeLimit, cwd };
 	try {
 		writeFileSync(`${base}.json`, JSON.stringify(call), { mode: 0o600 });
 		const { file, args, verbatim } = launchOf(base);

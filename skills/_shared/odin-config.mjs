@@ -61,9 +61,9 @@
 // how that number falls near Claude's weekly usage limit (src/run-week.ts). A step
 // `{ from, max_features }` counts from that percent of the week on; 0 starts nothing new.
 //
-// `night` holds `{ offer_from? }`: the time of the day, like "23:00", from which Claude
-// offers the night with the developer's next message (hooks/offer-night.mjs); null, no
-// offer, when left out.
+// `night` holds `{ offer_from?, max_trials? }`: the time of the day, like "23:00", from
+// which Claude offers the night with the developer's next message (hooks/offer-night.mjs);
+// null, no offer, when left out; and how many trials a night builds (3 when left out).
 //
 // `ratchets` lists the counts `odin ratchet` keeps from rising, each `{ id, pattern,
 // paths, direction? }` or `{ id, rule, paths?, direction? }` (see ratchetOf below);
@@ -616,9 +616,21 @@ const runOf = (section) => {
 
 // `night.offer_from`: from when in the evening Claude may offer the night
 // (hooks/offer-night.mjs); null, no offer, when left out.
-const NIGHT_DEFAULTS = { offer_from: null };
+// `night.max_trials`: how many slices a night builds beyond what the developer approved,
+// one on the other (src/run-trial.ts); 0 builds none.
+// `night.stop_at_week_percent`: from which share of Claude's weekly usage on a night starts
+// nothing new (src/run-week-file.ts); null, none, when left out.
+// `night.command_minutes`: how long a command that `odin queue` runs in the night may take
+// when the call does not say (src/queue-limit.ts).
+const NIGHT_DEFAULTS = {
+	offer_from: null,
+	max_trials: 3,
+	stop_at_week_percent: null,
+	command_minutes: 120,
+};
 export const NIGHT_KEYS = Object.keys(NIGHT_DEFAULTS);
-const NIGHT_EXAMPLE = ` — example: ${JSON.stringify({ offer_from: "23:00" })}`;
+const NIGHT_EXAMPLE = ` — example: ${JSON.stringify({ offer_from: "23:00", max_trials: 3 })}`;
+const MOST_TRIALS = 9;
 
 const NIGHT_FIELDS = [
 	[
@@ -627,6 +639,9 @@ const NIGHT_FIELDS = [
 		(value) =>
 			`must be a time from 00:00 to 23:59, got ${JSON.stringify(value)}`,
 	],
+	wholeNumber("max_trials", 0, MOST_TRIALS),
+	wholeNumber("stop_at_week_percent", 1, 100),
+	wholeNumber("command_minutes", 1, 720),
 ];
 
 /** The checked `night` section, each key left out at its default. */

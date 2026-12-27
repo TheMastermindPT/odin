@@ -1,7 +1,9 @@
 // night.mjs: the files of `odin night`, one set for every worktree of a repository, in
 // `<git-common-dir>/odin/night/`:
-//   state.json     `{ version, from, until }`, two ISO times. The night is on between them
-//                  and ends by itself; before `from` it is only planned. A file that
+//   state.json     `{ version, from, until, cross? }`, two ISO times. The night is on
+//                  between them and ends by itself; before `from` it is only planned.
+//                  `cross: true` when the developer let the sessions of `odin run` send to
+//                  a second model (`odin night on --cross`). A file that
 //                  cannot be read, of another version or of a night longer than
 //                  MAX_NIGHT_MS counts as off, with `problem` naming it: never silently.
 //   offer.json     when the night was last offered (night-offer.mjs).
@@ -65,8 +67,8 @@ const whyOf = (error) =>
 const VERSION = 1;
 
 /** The text of the state file for a night between two Dates. */
-export const stateText = (from, until) =>
-	`${JSON.stringify({ version: VERSION, from, until })}\n`;
+export const stateText = (from, until, { cross = false } = {}) =>
+	`${JSON.stringify({ version: VERSION, from, until, ...(cross ? { cross } : {}) })}\n`;
 
 /** The night that the state `text` gives, as Dates; throws when it gives none. */
 const nightIn = (text) => {
@@ -78,11 +80,12 @@ const nightIn = (text) => {
 	const length = until.getTime() - from.getTime();
 	if (Number.isNaN(length)) throw new Error("it lacks a start or end time");
 	if (length > MAX_NIGHT_MS) throw new Error("it lasts more than 12 hours");
-	return { from, until };
+	return { from, until, cross: state.cross === true };
 };
 
 const OFF = Object.freeze({
 	on: false,
+	cross: false,
 	from: null,
 	until: null,
 	problem: null,
@@ -94,14 +97,14 @@ export const problemOf = (file, error) =>
 		? null
 		: `cannot read ${file} (${whyOf(error)})`;
 
-/** `{ on, from, until, problem }`: the two Dates while it is on or planned; `problem` when
+/** `{ on, cross, from, until, problem }`: the two Dates while it is on or planned; `problem` when
     a state file is there and cannot be used. Reads that one file. */
 export const readNight = (common, now = Date.now()) => {
 	const file = stateFile(common);
 	try {
-		const { from, until } = nightIn(readFileSync(file, "utf-8"));
-		if (now >= until.getTime()) return OFF;
-		return { ...OFF, on: now >= from.getTime(), from, until };
+		const night = nightIn(readFileSync(file, "utf-8"));
+		if (now >= night.until.getTime()) return OFF;
+		return { ...OFF, ...night, on: now >= night.from.getTime() };
 	} catch (error) {
 		return { ...OFF, problem: problemOf(file, error) };
 	}

@@ -5,14 +5,19 @@
 // `provenance` the sidecar keeps, or null with `provenance_note` saying why). A check
 // validates before it says ask, as record would with the same `--slice` options. The
 // validator's warnings are `warning: ` diagnostics. A broken
-// call (unreadable file, a tampered approved copy, git failing) is exit 2.
+// call (unreadable file, a tampered approved copy, git failing) is exit 2, and so is a
+// record while a product choice of the night waits (night-notes.ts). In the night a session
+// of `odin run` records only on an answer kept for the file, else it is an `ask` too
+// (night-own.mjs).
 
+import { dirname } from "node:path";
 import {
 	type ApprovalResult,
 	approvalFile,
 	checkApproval,
 	recordApproval,
 } from "../skills/_shared/approval.mjs";
+import { nightHome } from "../skills/_shared/night.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	type Command,
@@ -21,6 +26,9 @@ import {
 	schema,
 	UsageError,
 } from "./contract.ts";
+import { hasChoices } from "./night-choices.ts";
+import { askFor, choiceStop } from "./night-notes.ts";
+import { readStatus } from "./status-read.ts";
 
 const USAGE = "odin approve check|record <path> [--slice <id>]...";
 
@@ -116,6 +124,19 @@ const parse = (args: readonly string[]) => {
 	return { action, file, slices: values.slice ?? [] };
 };
 
+/** Why the slice file `artifact` may not be approved yet: a product choice that the night
+    took for it waits for the developer's word (night-notes.ts). The repository of the file
+    says it, not the folder of the call. Null for any other file. */
+const choiceRefusal = (artifact: string): string | null => {
+	if (!/\/slices\/[^/]+$/.test(artifact.replaceAll("\\", "/"))) return null;
+	const home = dirname(artifact);
+	const { common } = nightHome(home);
+	if (common === undefined || !hasChoices(common)) return null;
+	const ask = askFor(readStatus(home), artifact);
+	const why = ask === null ? null : choiceStop(ask);
+	return why === null ? null : `nothing was recorded: ${why}`;
+};
+
 export const approveCommand: Command = {
 	name: "approve",
 	summary:
@@ -126,10 +147,10 @@ export const approveCommand: Command = {
 	run: (args, { cwd }) => {
 		const { action, file, slices } = parse(args);
 		const artifact = approvalFile(file, cwd);
-		const result =
-			action === "check"
-				? checkApproval(artifact, cwd, slices)
-				: recordApproval(artifact, slices, cwd);
-		return resultFor(artifact, result);
+		if (action === "check")
+			return resultFor(artifact, checkApproval(artifact, cwd, slices));
+		const refusal = choiceRefusal(artifact);
+		if (refusal !== null) throw new Error(refusal);
+		return resultFor(artifact, recordApproval(artifact, slices, cwd));
 	},
 };

@@ -12,11 +12,19 @@ export declare const nightHome: (
 /** The night's folder; throws when a link leads it elsewhere. */
 export declare const nightDir: (common: string) => string;
 export declare const stateFile: (common: string) => string;
+/** Why `file` cannot be read, or null when there is none. */
+export declare const problemOf: (file: string, error: unknown) => string | null;
 /** The text of the state file for a night between two times. */
-export declare const stateText: (from: Date, until: Date) => string;
+export declare const stateText: (
+	from: Date,
+	until: Date,
+	given?: { readonly cross?: boolean },
+) => string;
 
 export type Night = {
 	readonly on: boolean;
+	/** Whether the developer let sessions of `odin run` send to a second model. */
+	readonly cross: boolean;
 	/** The start and the end, while it is on or planned. */
 	readonly from: Date | null;
 	readonly until: Date | null;

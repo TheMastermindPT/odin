@@ -21,6 +21,8 @@ import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { validate } from "../src/json-schema-check.ts";
 import { runCommand, runFeature } from "../src/run.ts";
+import { isCutOff, logAt } from "../src/run-fleet.ts";
+import { readRepo } from "../src/status-git.ts";
 import { fakeClaude, result, text, tool } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -365,8 +367,13 @@ describe("a session that was interrupted during its step", () => {
 				wait: () => "interrupted",
 			});
 			expect(envelope.data.stopped).toBe("interrupted");
+			// A night leaves it alone from here on, until they start it again.
+			const { commonDir } = readRepo(w.dir);
+			const isLeftSo = () => isCutOff(logAt({ commonDir, root: w.dir }, w.dir));
+			expect(isLeftSo()).toBe(true);
 			const stop = run(w);
 			expectAsks(stop);
+			expect(isLeftSo()).toBe(false);
 			expect(questionOf(stop)).toContain("You've hit your limit");
 			expect(w.claude.calls()).toHaveLength(1);
 		},
