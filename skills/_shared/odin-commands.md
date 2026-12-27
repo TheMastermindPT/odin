@@ -182,13 +182,11 @@ is reported, never dropped. Name a new draft in the closing message.
 
 What an accepted slice stands without is said by `odin status` (in its `slices:` line), by
 `odin next` once the slices are done (`accepted: <slice> ...`): `without proof of <what>:
-<why>` from the acceptance record, or `with <n> proofs not on record: <what>` when the gate
-of `odin accept` misses them in the proof record, as for an old acceptance whose test was
-never seen failing. The Evidence Card has only how many and their names, never the reason,
-since it is public. Tell it; never ask the developer about that acceptance again, and do not
-try to prove it afterwards (`/odin:validate` alone tries a `without proof of` gap once more).
-The first call after an update may take seconds for each slice
-accepted before the record kept this; the answer is then kept in the git folder.
+<why>`, as its acceptance records say it; an older gap stays told after a fix round. An
+accepted slice is never judged again, and nothing is said when no record names a gap. The
+Evidence Card has only how many and their names, never the reason, since it is public. Tell
+it; never ask the developer about that acceptance again, and do not try to prove it
+afterwards (`/odin:validate` alone tries a `without proof of` gap once more).
 
 ## Proof Record
 

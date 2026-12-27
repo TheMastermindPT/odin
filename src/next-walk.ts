@@ -560,9 +560,8 @@ class FeatureWalk {
 
 	/** Says what the accepted slices stand without (accepted-gaps.ts). */
 	tellGaps(): void {
-		const { gaps, untold } = acceptedGaps(this.r.read, this.feature);
-		for (const line of [...gaps.map(acceptedLine), ...untold])
-			this.r.notes.add(line);
+		for (const gap of acceptedGaps(this.r.read, this.feature))
+			this.r.notes.add(acceptedLine(gap));
 	}
 
 	ending(left: Left): Placed {

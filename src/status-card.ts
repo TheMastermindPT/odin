@@ -7,8 +7,7 @@
 //   feature: <slug> (<why it is current>[; <n> features name it]) | none | unavailable: <reason>
 //   [intent: <approval> (<status>)]
 //   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha>
-//     [ without proof of <what>: <why> (<n> proofs) | with <n> proofs not on record: <what>]
-//     | awaiting acceptance | acceptance void: <why> | acceptance broken] · ...]
+//     [ without proof of <what>: <why> (<n> proofs)] | awaiting acceptance | acceptance void: <why> | acceptance broken] · ...]
 //   [other features: <slug>, ...]
 //   [developer decisions: <n>[, the newest 5 here] (times in UTC), kept in <folders>
 //     | none readable[; <k> unreadable (see diagnostics)]]
@@ -24,8 +23,7 @@
 //   next: <action>
 // Missing data reads `unavailable: <reason>`, an empty answer `none`: never a bare 0.
 
-import type { Unproven } from "../skills/_shared/acceptance.mjs";
-import { unprovenText } from "./accepted-gaps.ts";
+import { type acceptedGaps, unprovenText } from "./accepted-gaps.ts";
 import { countStates, type GuidanceReport } from "./guidance-staleness.ts";
 import type { Unavailable } from "./stats-log.ts";
 import type {
@@ -99,19 +97,12 @@ const approvalLabel = (approval: Approval): string =>
 const fileLabel = (view: FileView): string =>
 	`${approvalLabel(view.approval)} (${statusLabel(view.status)})`;
 
-/** What each accepted slice stands without, by its id (accepted-gaps.ts). */
-type Gaps = ReadonlyMap<string, string>;
+/** What each accepted slice stands without (accepted-gaps.ts). */
+type Gaps = ReturnType<typeof acceptedGaps>;
 
-/** What the slice `id` stands without; its own record says it when `gaps` could not be
-    read. */
-const gapLabel = (
-	id: string,
-	unproven: Unproven | undefined,
-	gaps: Gaps,
-): string => {
-	const own = unproven === undefined ? "" : unprovenText(unproven);
-	const text = gaps.get(id) ?? own;
-	return text === "" ? "" : ` ${text}`;
+const gapLabel = (id: string, gaps: Gaps): string => {
+	const gap = gaps.find((one) => one.id === id);
+	return gap === undefined ? "" : ` ${unprovenText(gap)}`;
 };
 
 const acceptanceLabel = ({ id, acceptance }: SliceView, gaps: Gaps): string => {
@@ -119,7 +110,7 @@ const acceptanceLabel = ({ id, acceptance }: SliceView, gaps: Gaps): string => {
 		case undefined:
 			return "";
 		case "accepted":
-			return `, accepted @ ${acceptance.commit.slice(0, 7)}${gapLabel(id, acceptance.unproven, gaps)}`;
+			return `, accepted @ ${acceptance.commit.slice(0, 7)}${gapLabel(id, gaps)}`;
 		case "awaiting":
 			return ", awaiting acceptance";
 		case "void":
