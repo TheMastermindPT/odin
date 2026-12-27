@@ -3,7 +3,8 @@
 //   - `odin accept` lets no slice through without its proofs, or without the developer's
 //     yes to the gap. So its record says it itself: `unproven` names the proofs and the
 //     reason, and `proofs_checked` alone means that nothing is missing.
-//   - A record with neither is from before that. The gate of `odin accept` (next-state.ts
+//   - A record with neither is from before that, or of a slice accepted again after a fix
+//     round, of which alone the proofs were asked. The gate of `odin accept` (next-state.ts
 //     missingOf) then judges the slice's own contracts at the accepted commit, so the two
 //     never disagree. That takes seconds, so its answer is kept (gap-cache.ts). The fix
 //     rounds are not asked for: the reviews tell of those.
@@ -18,9 +19,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { acceptancesOf, type Unproven } from "../skills/_shared/acceptance.mjs";
+import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
 import { isSettled } from "./acceptance-state.ts";
-import { gapCache } from "./gap-cache.ts";
+import { gapCache, orNull, proofLines } from "./gap-cache.ts";
 import { readNext } from "./next-read.ts";
 import { type Missing, missingOf } from "./next-state.ts";
 import { SliceGate } from "./slice-gate.ts";
@@ -76,30 +78,58 @@ const judgedGap = (
 			};
 };
 
-/** A slice whose record may be from before the gate, judged once. */
+/** What the gate reads of the whole feature: the contracts of each slice, where each was
+    accepted, the config that names the runners, and the proof lines. */
+const stateOf = ({ home, repo }: StatusRead, { slug, slices }: FeatureView) => {
+	const contracts = slices.map(({ file }) =>
+		contractSections(readFileSync(join(home, file), "utf-8")).map((c) => c.id),
+	);
+	const { commonDir, root } = repo;
+	return {
+		contracts,
+		accepted: slices.map(({ acceptance }) => acceptance?.commit),
+		config: orNull(() => loadOdinConfig(root)),
+		lines: orNull(() => proofLines(commonDir, slug, contracts.flat())),
+	};
+};
+
+/** The gate, and the state read before it, each once and only when a slice needs it. */
+type Judge = {
+	readonly gate: () => SliceGate;
+	readonly state: () => ReturnType<typeof stateOf>;
+};
+
+const once = <T>(read: () => T): (() => T) => {
+	let known: { readonly value: T } | undefined;
+	return () => {
+		known ??= { value: read() };
+		return known.value;
+	};
+};
+
+/** A slice whose record does not say that its proofs were checked, judged once. */
 const olderGap = (
 	{ home, repo }: StatusRead,
 	{ slug, slices }: FeatureView,
 	i: number,
-	gate: () => SliceGate,
+	judge: Judge,
 ): Missed | null => {
 	const { file = "", id = "" } = slices[i] ?? {};
 	const abs = join(home, file);
 	const { latest } = acceptancesOf(abs);
 	if (latest === null || latest.proofs_checked === true) return null;
 	const { commit, contract_hash } = latest;
-	const text = readFileSync(abs, "utf-8");
-	// The base of the slice is where those before it end.
-	const before = slices.slice(0, i).map((one) => one.acceptance?.commit);
+	const { lines, ...rest } = judge.state();
 	return gapCache(
 		{
 			commonDir: repo.commonDir,
 			feature: slug,
 			id,
-			contracts: contractSections(text).map((one) => one.id),
-			about: [commit, contract_hash, text, before],
+			contracts: rest.contracts[i] ?? [],
+			about: [commit, contract_hash, readFileSync(abs, "utf-8"), rest],
+			lines,
 		},
-		() => judgedGap(gate(), i, commit),
+		() => judgedGap(judge.gate(), i, commit),
 	);
 };
 
@@ -107,7 +137,7 @@ const gapOf = (
 	read: StatusRead,
 	feature: FeatureView,
 	i: number,
-	gate: () => SliceGate,
+	judge: Judge,
 ): Missed | null => {
 	const { acceptance } = feature.slices[i] ?? {};
 	if (acceptance === undefined) return null;
@@ -117,7 +147,7 @@ const gapOf = (
 	}
 	// Of a settled one the history that the gate reads may be gone.
 	const isOver = acceptance.state !== "accepted" || isSettled(acceptance);
-	return isOver ? null : olderGap(read, feature, i, gate);
+	return isOver ? null : olderGap(read, feature, i, judge);
 };
 
 /** What each accepted slice of `feature`, as `read` shows it, stands without (see the
@@ -131,15 +161,13 @@ export const acceptedGaps = (
 	const untold: string[] = [];
 	if (!feature) return { gaps, untold };
 	const { root } = read.repo;
-	let known: SliceGate | undefined;
-	// Read once, and only when a slice needs it.
-	const gate = (): SliceGate => {
-		known ??= new SliceGate(readNext(root, root, read), feature);
-		return known;
+	const judge: Judge = {
+		gate: once(() => new SliceGate(readNext(root, root, read), feature)),
+		state: once(() => stateOf(read, feature)),
 	};
 	for (const [i, { id }] of feature.slices.entries()) {
 		try {
-			const gap = gapOf(read, feature, i, gate);
+			const gap = gapOf(read, feature, i, judge);
 			if (gap !== null) gaps.push({ id, ...gap });
 		} catch (error) {
 			const why = error instanceof Error ? error.message : String(error);

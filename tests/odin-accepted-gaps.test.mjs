@@ -5,6 +5,7 @@
 // of a contract with no line in the proof record, and the public card holds no written text.
 
 import {
+	appendFileSync,
 	existsSync,
 	readdirSync,
 	readFileSync,
@@ -245,6 +246,89 @@ describe("the gate judges a slice once", () => {
 			const isQuiet = () => saysNothing(w);
 			expect(plansIn(isQuiet)).toBeGreaterThan(0);
 			expect(plansIn(isQuiet)).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	/** s2 beside `w`'s s1, built on its own file; returns its commit. */
+	const withS2 = (w) => {
+		approved(
+			w.dir,
+			S2,
+			sliceText({ contracts: ["s2-v1"] }).replace("src/a.mjs", "src/b.mjs"),
+			["s2-v1"],
+		);
+		return commit(
+			w.dir,
+			"tests/b.test.mjs",
+			'it("B1: adds", () => {});\nit("B2: subtracts", () => {});\n',
+			"s2",
+		);
+	};
+	const inS2 = (behaviour, title) => ({
+		slice: "s2-v1",
+		test: `tests/b.test.mjs::${behaviour}: ${title}`,
+	});
+
+	it(
+		"a proof that comes while it judges is seen by the next call",
+		() => {
+			const w = old();
+			const Y2 = withS2(w);
+			const on = { base: w.Y, slice: "s2-v1" };
+			preflightAt(w.dir, Y2, "acceptable", on);
+			redAt(w.dir, Y2, "B1", { ...on, ...inS2("B1", "adds") });
+			recordAcceptance(`${w.dir}/${S2}`, Y2, w.dir);
+			const plan = runPreflight.getMockImplementation();
+			runPreflight.mockImplementationOnce((options) => {
+				redAt(w.dir, Y2, "B2", { ...on, ...inS2("B2", "subtracts") });
+				return plan(options);
+			});
+			expect(slicesLine(w.dir)).toMatch(/02-s2 .* with 1 proof not on record/);
+			expect(slicesLine(w.dir)).toMatch(/02-s2 [^·]*accepted @ [0-9a-f]{7}$/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a later preflight of another slice at the same commit closes the gap",
+		() => {
+			const w = world(temp());
+			passedAt(w.dir, w.Y, { base: w.X });
+			const Y2 = withS2(w);
+			accepted(w, Y2);
+			recordAcceptance(`${w.dir}/${S2}`, Y2, w.dir);
+			expect(slicesLine(w.dir)).toMatch(/01-s1 [^·]* not on record/);
+			preflightAt(w.dir, Y2, "acceptable", { base: w.Y, slice: "s2-v1" });
+			expect(slicesLine(w.dir)).toMatch(/01-s1 [^·]*accepted @ [0-9a-f]{7} ·/);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a gap stays told after a fix round, of which alone the proofs were checked",
+		() => {
+			const w = old();
+			const path = ".odin/artifacts/reviews/r.md";
+			appendFileSync(
+				w.s1,
+				`- 2026-11-25: fix1 agreed.\n\n#### Test Contract: fix1\n\nReview: \`${path}\`\n\n- **Behavior F1**: It rejects.\n`,
+			);
+			const F = commit(
+				w.dir,
+				"tests/f.test.mjs",
+				'it("F1: rejects", () => {});\n',
+				"fix",
+				`Review: ${path}`,
+			);
+			const on = { base: w.Y, slice: "fix1" };
+			preflightAt(w.dir, F, "acceptable", on);
+			redAt(w.dir, F, "F1", { ...on, test: "tests/f.test.mjs::F1: rejects" });
+			const { envelope } = odin(w.dir, ["accept", S1, "--commit", F]);
+			expect(envelope.data.decision).toBe("recorded");
+			const kept = JSON.parse(readFileSync(envelope.data.record, "utf-8"));
+			expect(kept).not.toHaveProperty("proofs_checked");
+			expect(slicesLine(w.dir)).toMatch(GAP);
 		},
 		TIMEOUT,
 	);

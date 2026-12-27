@@ -288,11 +288,12 @@ const judged = (target: Target, options: Options): CommandResult => {
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, kept, stop, notes, decisionNotes, lists } = missingAt(asked);
+	const { owed, stop, notes, ...told } = missingAt(asked);
+	const { decisionNotes } = told;
 	const reason = stopFor(stop, options);
 	if (reason !== null)
 		return withNotes(refusal(sliceFile, { reason }), decisionNotes);
-	const place = { ...asked, kept, decisionNotes, lists };
+	const place = { ...asked, ...told };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
@@ -330,7 +331,7 @@ const decided = (
 	const done = recordAcceptance(sliceFile, commit, cwd, {
 		evidence,
 		...waived,
-		checked: true,
+		checked: place.isWhole === true,
 		unproven: gapOf(place.kept, waived?.unproven),
 	});
 	const result = resultFor(sliceFile, done);
