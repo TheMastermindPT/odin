@@ -316,10 +316,14 @@ describe("a slice approved after a review fix", () => {
 			expect(data.state).toBe("accept-again");
 			for (const said of [...gap.proofs, gap.reason])
 				expect(ask).toContain(said);
-			// `odin run` asks it with the same words, once.
+			expect(ask).toContain(
+				"; ask with odin accept --check, one call for each",
+			);
+			// `odin run` asks it with the same words, once, without the agent's part.
 			const { asked } = decisionOf(realPosix(dir), planAt(dir, []));
 			const { question } = JSON.parse(asked).questions[0];
 			expect(question.split(gap.reason)).toHaveLength(2);
+			expect(question).not.toContain("--check");
 			const { summary, data: checked } = odin(dir, [
 				...["accept", S1, "--commit", F, "--check"],
 			]).envelope;

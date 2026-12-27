@@ -6,7 +6,7 @@
 // session's step, before anyone is asked), build-owed, the base of a first slice
 // (call-context.ts integrationBase) and the preflight call that names a built slice.
 //
-// Importable: Where, Placed, Call, Suppose, SUPPOSED, TRIAL_NOTE, NORMAL, placed, statusStop, buildOwed, noCommitPast,
+// Importable: Where, Placed, Call, Suppose, ASK_WITH, SUPPOSED, TRIAL_NOTE, NORMAL, placed, statusStop, buildOwed, noCommitPast,
 // firstBase,
 // laterSlice, preflightCall.
 
@@ -62,6 +62,11 @@ export type Suppose = {
 	/** Those of them that count as accepted too, once they are proven. */
 	readonly trials: readonly string[];
 };
+
+/** How the agent asks for an acceptance that is void, at the end of `next`. `odin run` asks
+    it itself and leaves this out. */
+export const ASK_WITH =
+	"; ask with odin accept --check, one call for each commit and the questions in one panel";
 
 /** How the note begins that says what was supposed. */
 export const SUPPOSED = "supposed: ";

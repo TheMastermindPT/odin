@@ -89,11 +89,12 @@ answer covers several files, name them all in one call and ask the one question 
 
 Ask it as it is given: its header, which is its id, and its options in their order with
 their numbers. You may translate its words, and put what the developer must see in a
-message or in front of it. The id is made of the files, their contracts, and for an
+message or in front of it. A translated option without its number does not count. The id is made of the files, their contracts, and for an
 acceptance the commit and the notes: when one of them changes, run the check again and ask
 the question it prints then.
 
-A yes counts for a day, until a later no or a change of what it covers. A no to a question
+Record right after the yes, before you ask anything else, and put no question of
+your own with `Request changes` in that panel. A yes counts for a day, until a later no or a change of what it covers. A no to a question
 of Odin's about a file ends each earlier yes for that file, and a `Request changes` to a
 question in your own words ends all of them, since nothing says which file it means. Words
 that the developer types are neither: ask the same question again and say that an option
@@ -269,11 +270,11 @@ and changes nothing:
   `.odin/guidance/`) and the feature's own files under `.odin/` void nothing, and other text
   (Markdown, `.txt`, `.rst`, `.adoc`) only a slice whose write-set names it. A fix of nothing
   else voids only the slice of its `fix<N>` contract, and only when that names a test.
-  Verify the new revision, ask the developer to accept it, then run `odin accept` again.
+  Verify the new revision, ask the question of `odin accept --check`, then run `odin accept` again.
   When only a fix commit voids it, the next
   approved slice does not wait: its accepted predecessor is the fix commit. Ask once for all
-  such slices after the last one, before the final review, at the commit `odin next` names;
-  only the proofs of the fix rounds are owed for them, not their old ones, unless another
+  such slices after the last one, before the final review, at the commit `odin next` names:
+  run `odin accept --check`, one call for each commit and the questions in one panel. Only the proofs of the fix rounds are owed for them, not their old ones, unless another
   commit since then changed their files or a test their contract names. Such a commit is
   another slice's only when a passing preflight of that slice, for the contract that holds
   now, judged a range with it, and it has that slice's `Odin-Slice:` trailer or that slice's

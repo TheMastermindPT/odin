@@ -60,7 +60,9 @@ describe("acceptance rows", () => {
 				who: "human",
 			});
 			expect(envelope.data.gate.state).toBe("void");
-			expect(envelope.next).toMatch(/^none \(the developer accepts s1 again: /);
+			expect(envelope.next).toMatch(
+				/^none \(the developer accepts s1 again: .*; ask with odin accept --check, one call for each commit and the questions in one panel\)$/,
+			);
 		},
 		TIMEOUT,
 	);

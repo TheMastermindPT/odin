@@ -40,6 +40,8 @@ describe("W3c S1 approval provenance prose, verbatim", () => {
 			"`odin approve check <intent.md> <slice file> --slice <slice-id> --build`",
 			"`odin accept --check <slice file> <slice file> --commit <sha>`",
 			"Ask it as it is given: its header, which is its id, and its options in their order with their numbers.",
+			"A translated option without its number does not count.",
+			"Record right after the yes, before you ask anything else, and put no question of your own with `Request changes` in that panel.",
 			"A yes counts for a day, until a later no or a change of what it covers.",
 			"ask the same question again and say that an option has to be picked.",
 		])

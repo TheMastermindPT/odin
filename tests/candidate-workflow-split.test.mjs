@@ -76,6 +76,8 @@ const REWORDED_BLOCKS = [
 	[336, 336],
 	// Which changes need no fresh review (fewer-stops-prose.test.mjs pins it).
 	[443, 444],
+	// Whose question asks for the acceptance (acceptance-prose.test.mjs pins it).
+	[454, 454],
 	[525, 525],
 	[70, 70],
 	[72, 72],
@@ -110,7 +112,8 @@ const KEPT_BLOCKS = [
 	[330, 335],
 	[337, 341],
 	[394, 442],
-	[445, 489],
+	[445, 453],
+	[455, 489],
 	[509, 524],
 	[526, 540],
 ];

@@ -90,10 +90,11 @@ describe("the language the developer speaks", () => {
 			const japanese = "The developer's language is 日本語:";
 			expect(told(before)).not.toContain("language");
 			expect(told(first)).toContain(japanese);
-			// Only these English labels count as an acceptance (answer-scope.mjs).
+			// An answer counts by the number of its option (said-answers.mjs).
 			expect(told(first)).toMatch(
-				/`Accept`.*`Approve and build`.*stay in English/,
+				/`data\.question`.*its header, the order of its options and the number of each/,
 			);
+			expect(told(first)).not.toContain("stay in English");
 			expect(told(second)).toContain(japanese);
 			expect(second.prompt).toContain("\n\n古い試合\n\n");
 			expect(second.prompt).toContain(japanese);

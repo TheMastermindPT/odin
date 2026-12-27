@@ -27,6 +27,7 @@ import { isSettled } from "./acceptance-state.ts";
 import { workBefore } from "./fix-base.ts";
 import { suiteStop } from "./hand-merge.ts";
 import {
+	ASK_WITH,
 	buildOwed,
 	type Call,
 	firstBase,
@@ -103,7 +104,7 @@ const acceptAgain = (slice: SliceView): Step | null => {
 	return step({
 		state: "accept-again",
 		stage: "implement",
-		next: `none (the developer accepts ${slice.id} again: ${reason}${gapsOf([slice])})`,
+		next: `none (the developer accepts ${slice.id} again: ${reason}${gapsOf([slice])}${ASK_WITH})`,
 		reason: `the acceptance of ${slice.id} is void`,
 		gate: { name: "acceptance", state: "void", evidence: [reason] },
 	});
@@ -116,7 +117,7 @@ type Stand = { readonly id: string; readonly commit: string };
 const isFixVoid = (slice: SliceView): boolean =>
 	slice.acceptance?.state === "void" && stoodCommit(slice) !== null;
 
-/** The one question for the slices that only a deep-review fix voids; `commitOf` gives the
+/** The one step for the slices that only a deep-review fix voids; `commitOf` gives the
     commit each is accepted again at. */
 const acceptTogether = (
 	slices: readonly SliceView[],
@@ -129,7 +130,7 @@ const acceptTogether = (
 	return step({
 		state: "accept-again",
 		stage: "implement",
-		next: `none (the developer accepts ${named} again, with one answer for all, then odin accept for each: deep-review fixes changed them after they were accepted${gapsOf(slices)})`,
+		next: `none (the developer accepts ${named} again, then odin accept for each: deep-review fixes changed them after they were accepted${gapsOf(slices)}${ASK_WITH})`,
 		reason: `the acceptance of ${slices.map(({ id }) => id).join(", ")} is void by a deep-review fix alone`,
 		gate: {
 			name: "acceptance",
