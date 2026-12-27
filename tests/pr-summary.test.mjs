@@ -5,6 +5,7 @@
 
 import { spawnSync } from "node:child_process";
 import {
+	appendFileSync,
 	existsSync,
 	mkdirSync,
 	mkdtempSync,
@@ -13,7 +14,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
@@ -109,7 +110,11 @@ function readerLines(cwd, branch) {
 		timeout: 30_000,
 	});
 	expect(res.status).toBe(0);
-	return res.stdout.split(/\r?\n/).filter(Boolean);
+	const lines = res.stdout.split(/\r?\n/).filter(Boolean);
+	const isLog = (line) => line.startsWith("log: ");
+	const logs = lines.filter(isLog).length;
+	const [head, ...rest] = lines.filter((line) => !isLog(line));
+	return [head, ...(logs > 0 ? [`logs: ${logs}`] : []), ...rest];
 }
 
 /** The lines of section `heading` (up to the next blank line). */
@@ -392,11 +397,77 @@ describe("S25 PR summary helper", () => {
 			);
 			expect(cycles).toEqual(
 				expect.arrayContaining([
-					`log: ${shard}`,
+					"logs: 2",
 					"stage: 2026-11-20T10:00:00.000Z implement (10m 00s)",
 					"stage: 2026-11-20T10:10:00.000Z validate (0s)",
 				]),
 			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a body names no folder of the computer it was built on",
+		() => {
+			const f = fixtureF({ log: false });
+			writeLog(f.dir, [stageRec("feat/x", "2026-11-20T10:00:00.000Z")]);
+			appendFileSync(
+				resolve(commonDir(f.dir), "odin", "cycles.jsonl"),
+				"no json\n",
+			);
+			const inside = join(f.dir, "reports", "review.md");
+			const outside = join(TMP, `validation${count++}.md`);
+			mkdirSync(dirname(inside), { recursive: true });
+			writeFileSync(inside, "---\nmerge_status: clear\n---\n");
+			writeFileSync(outside, "---\nverdict: pass\n---\n");
+			const body = okBody(
+				runHelper(
+					f.dir,
+					...["--base", f.base, "--design", join(f.dir, "d.md")],
+					...["--review", inside, "--validation", outside],
+				),
+			);
+			expect(section(body, "## Reviews")).toEqual([
+				"- reports/review.md: merge_status clear",
+			]);
+			expect(section(body, "## Validation")).toEqual([
+				`- ${basename(outside)}: verdict pass`,
+			]);
+			expect(section(body, "## Cycle metrics")).toEqual(
+				expect.arrayContaining([
+					"logs: 1",
+					"diagnostic: 1 unreadable line in a cycle log",
+				]),
+			);
+			const plain = body.replaceAll("\\", "/");
+			expect(plain).not.toContain(basename(TMP));
+			expect(plain).not.toContain(".git/odin");
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"a body built in a subfolder names files from the top of the checkout",
+		() => {
+			const f = fixtureF();
+			const sub = join(f.dir, "sub");
+			mkdirSync(sub);
+			writeFileSync(join(sub, "v2.md"), "---\nverdict: pass\n---\n");
+			const body = okBody(
+				runHelper(
+					sub,
+					...["--base", f.base, "--design", "../d.md"],
+					...["--review", join(f.dir, "r1.md"), "--validation", "../v.md"],
+					...["--validation", "v2.md"],
+				),
+			);
+			expect(section(body, "## Reviews")).toEqual([
+				"- r1.md: merge_status clear",
+			]);
+			expect(section(body, "## Validation")).toEqual([
+				"- v.md: verdict pass",
+				"- sub/v2.md: verdict pass",
+			]);
 		},
 		TEST_TIMEOUT,
 	);

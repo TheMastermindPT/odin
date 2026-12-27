@@ -602,6 +602,36 @@ describe("odin run --worktree, while another feature runs", () => {
 	);
 
 	it(
+		"with many shared files the question fits the dialog, and says how many more there are and where (odin#124)",
+		() => {
+			const w = sharing();
+			const files = Array.from(
+				{ length: 40 },
+				(_, i) => `src/${"storefront/".repeat(5)}part-${i + 10}.ts`,
+			);
+			const all = (text) => Object.fromEntries(files.map((f) => [f, text]));
+			change(w.a, all("a\n"));
+			change(w.b, all("b\n"));
+			const { envelope, text } = run(w, [`--worktree=${w.a}`]);
+			expect(envelope.data.stopped).toBe("overlap");
+			const [{ question }] = JSON.parse(envelope.data.asked).questions;
+			expect(question.length).toBeLessThanOrEqual(1600);
+			const shown = files.filter((file) => question.includes(file)).length;
+			expect(shown).toBeGreaterThan(5);
+			// src/base.ts, which both change as well, is the first one.
+			expect(question).toContain(`and ${40 - shown} more files too`);
+			expect(question).toContain("odin overlap lists every file");
+			// Whole in what the stop prints, and where the question says.
+			const printed = overlap(w.main).text;
+			for (const file of files) {
+				expect(text).toContain(file);
+				expect(printed).toContain(file);
+			}
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"odin run --questions names the question of a stopped start, not that it can go on (odin#104)",
 		() => {
 			const w = sharing();

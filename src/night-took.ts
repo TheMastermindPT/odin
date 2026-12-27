@@ -61,8 +61,8 @@ const kindOf = (text: string | undefined): Kind => {
 	throw new UsageError(`--kind is one of ${KINDS.join(", ")}`);
 };
 
-/** What `--rests-above` says; nothing when it is left out, which counts as yes for a product
-    choice (night-choices.ts). */
+/** What `--rests-above` says; nothing when it is left out, which counts as yes
+    (night-rests.ts). */
 const restsIn = (
 	text: string | undefined,
 ): { readonly rests_above?: boolean } => {

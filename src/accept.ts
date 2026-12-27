@@ -3,7 +3,7 @@
 // `data.decision` is recorded (exit 0, with the new `record` file, the full `commit`,
 // the `contract_hash` it was accepted under and the `provenance` the record keeps, or
 // null with `provenance_note` for one from written evidence) or refused (exit 1, nothing
-// written: no approval of the slice's contract holds, with the `changes` since the approved
+// recorded: no approval of the slice's contract holds, with the `changes` since the approved
 // copy, its `build_branch` is no local branch that holds the commit, a proof is missing, or
 // the developer gave no yes to just this slice at this commit). For that last one
 // `data.question` is the question to ask, with an id as its header (bound-question.mjs);
@@ -15,7 +15,7 @@
 // (`run`), or, when the command of an earlier one makes it too, with that one's place in
 // the list, from 0 (`settled_by`), and is the agent's work: `next` is the first command. A record that cannot be read is
 // exit 2, never a pass. `--check` says the same before the developer is asked: `ready`
-// (exit 0) or the refusal, nothing written either way. `data.decision_notes` lists what the
+// (exit 0) or the refusal, and records nothing. `data.decision_notes` lists what the
 // proofs cannot settle and the developer must see before they accept, such as a file inside
 // `src` overlaid as test support (src-support.mjs), whose use nobody checked; the summary of
 // `ready` and the --unproven question say it too.
@@ -26,7 +26,10 @@
 // while none fails on the commit (table-cases.ts): the question says which. The call is
 // refused with the question to ask in `data.question`; once the developer answered that
 // very question with its yes, the same call records the acceptance with the gap and the
-// reason (`unproven`), which `odin status` shows. Any other proof that ran and failed, and
+// reason (`unproven`), which `odin status` shows. A question that would be too long for the
+// dialog is a shorter one that names a file with the whole list (waiver-text.ts): that file,
+// in the git folder, is all that a refusal writes, with `--check` too, and it is removed once
+// the acceptance is recorded. Any other proof that ran and failed, and
 // a preflight, are never waived. A slice accepted again after a deep-review fix alone keeps
 // the gap it was accepted with before: it is told, and goes on into the new record.
 //
@@ -69,6 +72,7 @@ import { type Missing, short, Unsure } from "./next-state.ts";
 import { acceptNext } from "./next-step.ts";
 import { nextOfFeature } from "./status-read.ts";
 import { UNPROVEN } from "./status-schema.ts";
+import { dropLists, keepList } from "./waiver-list.ts";
 
 const USAGE =
 	'odin accept [<slice-file>] [--commit <sha>] [--check [<slice-file>]...] [--evidence <path:line>] [--unproven "<why it cannot be proven here>"]';
@@ -202,6 +206,7 @@ const owedRefusal = (
 			reason: `${missing}, and --unproven cannot stand for ${fixed.map((m) => m.name).join(", ")}: make or fix it`,
 			owed,
 		});
+	keepList(place, owed, why);
 	return refusal(place.file, {
 		reason: `${missing}, and the developer has not accepted that gap: ask data.question word for word, then run this call again`,
 		owed,
@@ -220,7 +225,7 @@ const waivedOf = (
 	why: string | undefined,
 ): Waived | null => {
 	if (why === undefined || owed.some((m) => m.waivable === null)) return null;
-	const answer = waivedBy(place, waiverQuestion(place, owed, why));
+	const answer = waivedBy(place, owed, why);
 	if (answer === null) return null;
 	return { unproven: { proofs: owed.map((m) => m.name), reason: why }, answer };
 };
@@ -275,6 +280,11 @@ const toAccept = (place: Placed, hash: string): ToAccept => ({
 	notes: place.decisionNotes,
 });
 
+/** Why no yes may be recorded yet, or null. `--check` is about the proofs: it still says
+    what the question must tell. */
+const stopFor = (stop: string | null, { check }: Options): string | null =>
+	check ? null : stop;
+
 /** The acceptance of `target`: its plan, then its proofs, then the record. */
 const judged = (target: Target, options: Options): Judged => {
 	const { cwd, sliceFile } = target;
@@ -289,13 +299,13 @@ const judged = (target: Target, options: Options): Judged => {
 		cwd,
 		approvedAt: contract.at,
 	};
-	const { owed, kept, stop, notes, decisionNotes } = missingAt(asked);
-	// `--check` is about the proofs: it still says what the question must tell.
-	if (stop !== null && !options.check) {
-		const stopped = refusal(sliceFile, { reason: stop });
-		return { result: withNotes(stopped, decisionNotes) };
-	}
-	const place = { ...asked, kept, decisionNotes };
+	const { owed, kept, stop, notes, decisionNotes, lists } = missingAt(asked);
+	const reason = stopFor(stop, options);
+	if (reason !== null)
+		return {
+			result: withNotes(refusal(sliceFile, { reason }), decisionNotes),
+		};
+	const place = { ...asked, kept, decisionNotes, lists };
 	if (owed.length === 0 && options.unproven !== undefined)
 		throw new UsageError(
 			`nothing is missing at ${short(commit)}: leave --unproven out`,
@@ -333,15 +343,15 @@ const decided = (
 	const waived = waivedOf(place, owed, why);
 	if (owed.length > 0 && waived === null) return owedRefusal(place, owed, why);
 	if (options.check) return ready(place, waived);
-	return resultFor(
-		sliceFile,
-		recordAcceptance(sliceFile, commit, cwd, {
-			evidence,
-			notes: place.decisionNotes,
-			...waived,
-			unproven: gapOf(place.kept, waived?.unproven),
-		}),
-	);
+	const done = recordAcceptance(sliceFile, commit, cwd, {
+		evidence,
+		notes: place.decisionNotes,
+		...waived,
+		unproven: gapOf(place.kept, waived?.unproven),
+	});
+	const result = resultFor(sliceFile, done);
+	const left = done.decision === "recorded" ? dropLists(place) : null;
+	return left === null ? result : { ...result, diagnostics: [left] };
 };
 
 /** What cannot be told about the proofs, as a broken result naming what to settle. */

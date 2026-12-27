@@ -212,7 +212,7 @@ export const dropTrial = (root: AbsPath, id: string): string => {
 };
 
 /** Deletes the branch of the trial, or gives it another name when it holds a commit that no
-    session made, or when nobody can tell: what was done, in words. */
+    session is known to have made, or when nobody can tell: what was done, in words. */
 const withoutBranch = (at: Trial, what: string): string => {
 	const { root, slug: feature, trial, base } = at;
 	const { commonDir } = readRepo(root);
@@ -226,5 +226,5 @@ const withoutBranch = (at: Trial, what: string): string => {
 	must(root, what, ["branch", "-m", trial, kept]);
 	return own === null
 		? `its work stays on ${kept}, since nobody can tell whether a commit there is yours`
-		: `its work stays on ${kept}, since no session made ${own.join("; ")}`;
+		: `its work stays on ${kept}, since no session is known to have made ${own.join("; ")}`;
 };

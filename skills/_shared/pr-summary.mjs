@@ -8,19 +8,26 @@
 // stdout. Sections, in order: Summary (marker), Evidence (only with `--evidence`: the
 // `odin evidence` card file's content), Lane, Slices, Fix commits, Reviews, Validation,
 // Cycle metrics, Open decisions (marker). Without `--evidence` the body is what it was
-// before the flag existed. A bad call or broken input (an evidence card that cannot be
-// read or is empty among them) prints `pr-summary: broken: <detail>` on stderr, nothing
-// on stdout, exit 2 — never a partial body (degrade-distinguishes-broken). Slice and
-// fix commits are told apart by commit-marks.mjs, the reading `odin evidence` shares.
+// before the flag existed. The body is read by others, so it names no folder of this
+// computer: the cycle logs are counted, and a report is named from the top of the
+// checkout on, or only by its name when it lies elsewhere. What commits, the lane and the
+// evidence card say goes in as it is: pr-text.mjs checks the finished body.
+//
+// A bad call or broken input (an evidence card that cannot be read or is empty among
+// them) prints `pr-summary: broken: <detail>` on stderr, nothing on stdout, exit 2 —
+// never a partial body (degrade-distinguishes-broken). Slice and fix commits are told
+// apart by commit-marks.mjs, the reading `odin evidence` shares.
 //
 // Importable: runCli.
 
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { commitsSince, evidenceOf, git, reviewOf } from "./commit-marks.mjs";
 import { runCli as cycleReader, readCommonDir } from "./cycles.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
 import { isMain } from "./is-main.mjs";
 import { laneOf } from "./lane.mjs";
+import { shownPath } from "./real-path.mjs";
 
 const SINGLE = new Set(["--base", "--design", "--branch", "--evidence"]);
 const REPEATED = new Map([
@@ -111,13 +118,20 @@ function laneLines(fm) {
 	return [`lane: ${lane}`, `why: ${why}`];
 }
 
-/** `- <path>: <field> <value>` per file; throws when a file lacks the field. */
-function outcomeLines(kind, paths, field) {
+/** The top folder of the checkout `cwd` is in; `cwd` itself where git names none. */
+function topOf(cwd) {
+	const res = git(cwd, ["rev-parse", "--show-toplevel"]);
+	return res.status === 0 ? res.out.trim() : cwd;
+}
+
+/** `- <path>: <field> <value>` per file, its path from `top` on; throws when a file
+    lacks the field. */
+function outcomeLines(kind, paths, field, { cwd, top }) {
 	return paths.map((path) => {
 		const fm = parseFrontmatter(readText(kind, path));
 		if (!Object.hasOwn(fm, field) || fm[field] === "")
 			throw new Error(`${kind} ${path} has no ${field}`);
-		return `- ${path}: ${field} ${fm[field]}`;
+		return `- ${shownPath(resolve(cwd, path), top)}: ${field} ${fm[field]}`;
 	});
 }
 
@@ -135,6 +149,7 @@ function cycleLines(cwd, branch) {
 		const out = cycleReader(
 			branch === undefined ? [] : ["--branch", branch],
 			cwd,
+			true,
 		);
 		return out.split("\n").filter(Boolean);
 	} catch (err) {
@@ -152,8 +167,14 @@ export function runCli(argv, cwd) {
 	const marked = commits.map((c) => ({ ...c, review: reviewOf(c) }));
 	const fixes = marked.filter((c) => c.review !== null);
 	const slices = marked.filter((c) => c.review === null);
-	const reviews = outcomeLines("review", opts.reviews, "merge_status");
-	const validations = outcomeLines("validation", opts.validations, "verdict");
+	const at = { cwd, top: topOf(cwd) };
+	const reviews = outcomeLines("review", opts.reviews, "merge_status", at);
+	const validations = outcomeLines(
+		"validation",
+		opts.validations,
+		"verdict",
+		at,
+	);
 	const cycles = cycleLines(cwd, opts.branch);
 	const evidence = evidenceSections(opts.evidence);
 	const sections = [

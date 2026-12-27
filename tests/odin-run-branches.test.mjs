@@ -19,6 +19,7 @@ import {
 	branchOf,
 	builtTrial,
 	byHand,
+	inSession,
 	isThere,
 	pick,
 	s1Proven,
@@ -226,7 +227,7 @@ describe("a trial that the developer does not want", () => {
 			expect(notes).toContain(`so they may be yours: ${line}. To drop`);
 			expect(notes).toContain(`on the branch ${TRIAL}.kept.`);
 			expect(dropTrial(w.dir, "s2")).toContain(
-				`its work stays on ${TRIAL}.kept, since no session made ${line}`,
+				`its work stays on ${TRIAL}.kept, since no session is known to have made ${line}`,
 			);
 			expect(isThere(w, TRIAL)).toBe(false);
 			expect(tip(w, `${TRIAL}.kept`)).toBe(own);
@@ -235,6 +236,25 @@ describe("a trial that the developer does not want", () => {
 			expect(planAt(w.dir, []).decisionNotes.join(" ")).toContain(
 				`git branch -D ${TRIAL}.kept.`,
 			);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"and that got a commit of theirs while a session worked on it is kept too",
+		() => {
+			const w = morning();
+			accept(w, S1, w.Y);
+			let own;
+			inSession(w, "s2", () => {
+				own = commit(w.dir, "src/c.mjs", "mine\n", "my own fix");
+				return commit(w.dir, "src/b.mjs", "b2\n", "s2 again");
+			});
+			const line = `${git(w.dir, "rev-parse", "--short", own)} my own fix`;
+			const notes = planAt(w.dir, []).decisionNotes.join(" ");
+			expect(notes).toContain(`so they may be yours: ${line}. To drop`);
+			expect(dropTrial(w.dir, "s2")).toContain(`stays on ${TRIAL}.kept`);
+			expect(git(w.dir, "branch", "--contains", own)).toContain(".kept");
 		},
 		TIMEOUT,
 	);

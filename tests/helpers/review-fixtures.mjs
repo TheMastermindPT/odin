@@ -39,9 +39,13 @@ export const resultLine = (
 		suggestions = 0,
 		needsRun = 0,
 		openChoices = 0,
+		smallChoices = null,
 	} = {},
 ) => {
-	const open = openChoices === null ? "" : ` open-choices=${openChoices}`;
+	const counts = { "open-choices": openChoices, "small-choices": smallChoices };
+	const open = Object.entries(counts)
+		.map(([name, count]) => (count === null ? "" : ` ${name}=${count}`))
+		.join("");
 	return `odin-review: mode=${mode} candidate=${commit} inspection=${inspection} blockers=${blockers} concerns=${concerns} suggestions=${suggestions} needs-run=${needsRun}${open} packet=${sha} lines=${lines} last="${last}"`;
 };
 

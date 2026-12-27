@@ -28,7 +28,7 @@ describe("the question about a result", () => {
 		);
 
 	it("says that nothing is missing without how that is known", () => {
-		expect(clean("0 concerns and 2 suggestions")).toBe(
+		expect(clean("0 concerns and 0 suggestions")).toBe(
 			"alpha s1: do you accept the result? Its proofs are complete, and its reviews found no problem.",
 		);
 	});
@@ -36,6 +36,12 @@ describe("the question about a result", () => {
 	it("says what the reviews found, and what none of them read", () => {
 		expect(clean("1 concern and 0 suggestions")).toContain(
 			"no blocker, but 1 concern.",
+		);
+		expect(clean("0 concerns and 1 suggestion")).toContain(
+			"no blocker, but 1 suggestion.",
+		);
+		expect(clean("2 concerns and 3 suggestions")).toContain(
+			"no blocker, but 2 concerns and 3 suggestions.",
 		);
 		expect(
 			clean(

@@ -471,16 +471,20 @@ describe("accepting without a proof, knowingly", () => {
 	});
 
 	it(
-		"one question tells a missing proof from a test that passes without the code",
+		"one question tells a missing proof from a test that passes without the code, which it says first",
 		() => {
 			const w = world(temp());
 			preflightAt(w.dir, w.Y, "acceptable", on(w));
 			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
-			expect(
-				accept(w.dir, ...call(w)).envelope.data.question.question,
-			).toContain(
-				`no program has seen the proof of parse-v1 B1 (red), and ${passes("parse-v1 B2 (red)")}. The reason given: ${WHY}.`,
-			);
+			const { question } = accept(w.dir, ...call(w)).envelope.data.question;
+			const missing = "no program has seen the proof of parse-v1 B1 (red)";
+			const passed = passes("parse-v1 B2 (red)");
+			const said = `${passed}, and ${missing}. The reason given: ${WHY}.`;
+			expect(question).toContain(said);
+			// An older odin asked it in the other order: a yes to that text still counts.
+			const older = `${missing}, and ${passed}. The reason given: ${WHY}.`;
+			answer(w.dir, question.replace(said, older), YES);
+			expect(accept(w.dir, ...call(w)).exitCode).toBe(0);
 		},
 		TIMEOUT,
 	);

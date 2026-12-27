@@ -23,6 +23,7 @@ import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
 import { isRequestForChanges } from "../skills/_shared/answer-scope.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { tokenRuleIds } from "../skills/_shared/secret-rules.mjs";
+import { commitsText } from "./night-commits.ts";
 import type { AbsPath } from "./packet-types.ts";
 import { reviewedText } from "./review-log.ts";
 import { tipOf } from "./run-asked.ts";
@@ -121,7 +122,7 @@ const besideText = ({ picked }: Said, made: readonly string[]): string => {
 		made.length === 1
 			? ["This commit", "touches", "Is it"]
 			: ["These commits", "touch", "Are they"];
-	return `${these} came since you said "${picked}" and ${touch} none of the slice's files: ${made.join("; ")}. ${are} the change you asked for?`;
+	return `${these} came since you said "${picked}" and ${touch} none of the slice's files: ${commitsText(made)}. ${are} the change you asked for?`;
 };
 
 const SAID_FILE = "said.json";

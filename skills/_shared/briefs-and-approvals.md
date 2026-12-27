@@ -43,7 +43,7 @@ earlier copies stay history. "Latest" is when the copy was recorded: its sidecar
 `approved-<content_hash>.json` (commit it with the copy), else the commit that added
 the copy, never the file's time, which git does not keep.
 
-An approval is recorded only on the developer's own answer to a question that names this very file, at most 15 minutes old: never on a yes that somebody relays or remembers. It counts from the window of the worktree, from that of the main checkout, where a lead may ask, and through `odin run --answer-to`. Without one `odin approve record` refuses (`ask`, exit 1) and prints the question in `data.question` (**The Question That Records**). The sidecar keeps where the yes came from (option labels and question hashes only, never question or free-text content). A record from before this rule, with `provenance: null` or with an answer to something else, stays valid: ask nothing again for it.
+An approval is recorded only on the developer's yes to a question that Odin printed for this very file: never on a yes that somebody relays or remembers, nor on one to a question in your own words. It counts from a window in any worktree of the repository, so a lead may ask, and through `odin run --answer-to`. Without one `odin approve record` refuses (`ask`, exit 1) and prints the question in `data.question` (**The Question That Records**). The sidecar keeps where the yes came from (option labels and question hashes only, never question or free-text content). A record from before this rule, with `provenance: null` or with an answer to something else, stays valid: ask nothing again for it.
 
 Before asking the developer to approve a later version, run
 `odin approve check <artifact>`. Its `data.decision`:
@@ -78,23 +78,27 @@ its build.
 
 ## The Question That Records
 
-`odin approve check`, `odin approve record` and `odin accept --check` print the question
-for one file in `data.question`. Ask it as it is given: its header, which is its id, and
-its options in their order with their numbers. You may translate its words, and put what
-the developer must see in front of it. The id is made of the file, its contract, and for an
+Only a question that Odin prints records an approval or an acceptance. It is in
+`data.question` of `odin approve check`, `odin approve record`, `odin accept --check` and
+a refused `odin accept`. Never write one yourself: no answer to it is recorded. When one
+answer covers several files, name them all in one call and ask the one question it prints:
+
+- `odin approve check <intent.md> <slice file> --slice <slice-id> --build` for a contract
+  and its build (without `--build` for the contract alone);
+- `odin accept --check <slice file> <slice file> --commit <sha>` for a combined result.
+
+Ask it as it is given: its header, which is its id, and its options in their order with
+their numbers. You may translate its words, and put what the developer must see in a
+message or in front of it. The id is made of the files, their contracts, and for an
 acceptance the commit and the notes: when one of them changes, run the check again and ask
 the question it prints then.
 
-Write the question yourself only when one answer covers several files or slices. It counts
-for each one that its text names as `<feature>/<file name>` (`alpha/01-s1`,
-`alpha/intent`; a flat brief is `designs/<name>`), for an acceptance with the commit beside
-it (7 characters or more), and only with one of these labels word for word, whatever
-language the question is in: `Approve and build`, `Approve without the build`, `Approve`,
-`Accept`, `Request changes`. Any other answer to it is a no, and ends an earlier yes.
-
-Any other yes, such as the permission to build a later slice, records nothing, and neither
-do words that the developer types: ask them the question. In a session of `odin run` ask it
-as its `ODIN-QUESTION`.
+A yes counts for a day, until a later no or a change of what it covers. A no to a question
+of Odin's about a file ends each earlier yes for that file, and a `Request changes` to a
+question in your own words ends all of them, since nothing says which file it means. Words
+that the developer types are neither: ask the same question again and say that an option
+has to be picked.
+In a session of `odin run` ask it as its `ODIN-QUESTION`.
 
 ## Building On The Approval
 
@@ -104,9 +108,9 @@ behaviors, the branch, the worktree path and the starting commit (for a later sl
 feature's own branch and worktree at the accepted predecessor), and it says that the
 build starts without another question. Offer approving the contract without the build as
 its own option. For a planning-only request, leave the build out of the question.
-`odin approve check <file> --build` prints that question with its three options; put the
-branch, the worktree and the commit in front of it. When it also covers `intent.md`, write
-it yourself (**The Question That Records**).
+`odin approve check <file>... --build` prints that question with its three options, also for
+`intent.md` and the slice file together (**The Question That Records**); put the branch, the
+worktree and the commit in front of it.
 Commit authority stays its own decision: when no line below records it, ask for it as a
 separate question in the same call, never as part of this one. That question says that a
 yes covers one commit for each slice of this feature on that branch.
@@ -170,16 +174,20 @@ branch that holds the commit, a proof is missing, or there is no such answer, an
 `data.question` is the question to ask; exit 2 is a broken call, or a proof
 record that cannot be read. In the fast lane slices still
 chain without a stop: run it once per covered slice at the combined checkpoint, each
-with the accepted combined commit, after one question that names them all.
+with the accepted combined commit, after the one question that `--check` prints for all of
+them.
 
 The proofs are what `odin next` asks of a built slice: a passing preflight at that
 commit, and every red and pin the preflight lists, proven. `data.owed` names each missing
 one with the command that makes it (`run`), or with the place in the list, from 0, of the
-one whose command makes it too (`settled_by`); making it is the agent's work. Run the call with
+one whose command makes it too (`settled_by`); making it is the agent's work. For a new
+slice with no preflight yet it names that alone, and the proofs once it ran; for one
+accepted before, all of them at once: run the preflight first, and stop there when it
+fails, since a fix is a new commit that owes every proof again. Run the call with
 `--check` before asking the developer: it answers `ready` with the question, or the same
-refusal, and writes nothing. The question holds every sentence of its
-`data.decision_notes`, such as the rows of a table that were red; put them in one that you
-write yourself too. A slice whose own commit is followed only by judged commits (later slices with a
+refusal, and records nothing. The question holds the sentences of `data.decision_notes`,
+such as the rows of a table that were red, and says how many did not fit: then show them all
+in a message before it. A slice whose own commit is followed only by judged commits (later slices with a
 passing preflight, fix commits with their `fix<N>` contract proven) keeps its proofs; an
 amended or rebased commit owes them again, and so does a contract changed since its
 proofs were recorded. A run of a test the preflight does not list is only a diagnostic.
@@ -190,7 +198,12 @@ A proof that cannot be made here never stops the developer, but only they can le
 `--unproven "<why>"` is refused first and prints the exact question in `data.question`.
 Ask it word for word. Only a fresh answer to that text with `Accept without proof` lets
 the same call record, and the record keeps the gap and the reason (`unproven`), which
-`odin status` shows. The same call covers a red whose test passes without the
+`odin status` shows. Before you ask, show the developer in a message every sentence of
+`data.decision_notes` and every test that ran and failed, with its file and failure. When
+many proofs are missing the question is shortened: what never ran is cut first, and the
+question names the file that holds the whole list; take the message from that file. Ask the
+question as it is, with the path in it. Never shorten a question yourself: an answer to
+other words does not count. The file goes once the acceptance is recorded. The same call covers a red whose test passes without the
 slice's code (`not-red (passed)`) and is right to, such as one that says what must not
 happen. First check whether the test can be written to fail without the code (for
 example, by also asserting what must show); use `--unproven` only when it honestly

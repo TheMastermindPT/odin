@@ -24,14 +24,25 @@ const HOOK = join(
 	"subagent-output-check.mjs",
 );
 
-const runHook = (repo, stdin) =>
-	spawnSync("node", [HOOK], {
+// On macOS this file twice never ended on GitHub, and Vitest cannot stop a spawnSync. So a
+// hook that hangs is ended here, and the error names the input that it hung on.
+const runHook = (repo, stdin) => {
+	const run = spawnSync("node", [HOOK], {
 		cwd: repo,
 		input: JSON.stringify(stdin),
 		encoding: "utf-8",
 		stdio: "pipe",
 		env: { ...process.env, ODIN_AGENTS_DIR: join(repo, "agents") },
+		timeout: scaled(60_000),
+		killSignal: "SIGKILL",
 	});
+	assert.equal(
+		run.error,
+		undefined,
+		`the hook did not end on ${JSON.stringify(stdin).slice(0, 300)}`,
+	);
+	return run;
+};
 
 const mkAgent = (repo, name, effort) => {
 	mkdirSync(join(repo, "agents"), { recursive: true });

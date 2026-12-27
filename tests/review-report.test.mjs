@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+	openLines,
 	packetFacts,
 	readProof,
 	reviewReport,
@@ -35,6 +36,7 @@ const CLEAN = {
 	suggestions: 0,
 	needs_run: 0,
 	open_choices: 0,
+	small_choices: 0,
 	lines: packet.lines,
 	last: LAST,
 	result: "read",
@@ -43,7 +45,8 @@ const CLEAN = {
 
 describe("the result line", () => {
 	it.each(ROLES)("is what a report of %s came to", (role) => {
-		expect(reviewReport(reportOf(role, packet))).toEqual(CLEAN);
+		const own = reportOf(role, packet, { smallChoices: 0 });
+		expect(reviewReport(own)).toEqual(CLEAN);
 		const counts = { blockers: 2, concerns: 1, suggestions: 3, needsRun: 4 };
 		expect(reviewReport(reportOf(role, packet, counts))).toMatchObject({
 			result: "read",
@@ -76,15 +79,35 @@ describe("the result line", () => {
 	);
 
 	it("a line that does not say how many choices are open is read, and tells no number", () => {
-		const of = (openChoices) =>
-			reviewReport(resultLine(packet, { openChoices }));
+		const of = (openChoices, smallChoices = 0) =>
+			reviewReport(resultLine(packet, { openChoices, smallChoices }));
 		expect(of(null)).toEqual({ ...CLEAN, open_choices: null });
-		expect(of(2)).toEqual({ ...CLEAN, open_choices: 2 });
+		expect(of(0, null)).toEqual({ ...CLEAN, small_choices: null });
+		expect(of(2, 3)).toEqual({ ...CLEAN, open_choices: 2, small_choices: 3 });
 		expect(of("some")).toMatchObject({ result: "no-result-line" });
 	});
 
+	it("never counts fewer open choices than the report names", () => {
+		const prose = [
+			"- open-choice (counted): cents or units - both - recommended: cents",
+			"1. **`open-choice (small)`**: which of two ties is first - a, b",
+			"open-choice (small): none",
+			"No line is an open-choice (small): this one.",
+		].join("\n");
+		const report = reportOf(CODE, packet, { prose });
+		expect(reviewReport(report)).toEqual({
+			...CLEAN,
+			open_choices: 1,
+			small_choices: 1,
+		});
+		expect(openLines(report)).toEqual([
+			{ kind: "counted", said: "cents or units - both - recommended: cents" },
+			{ kind: "small", said: "which of two ties is first - a, b" },
+		]);
+	});
+
 	it("may stand in backticks or a fence", () => {
-		const line = resultLine(packet);
+		const line = resultLine(packet, { smallChoices: 0 });
 		for (const shown of [`\`${line}\``, `\`\`\`text\n${line}\n\`\`\``])
 			expect(reviewReport(`Mode: candidate.\n\n${shown}\n`)).toEqual(CLEAN);
 	});

@@ -344,7 +344,11 @@ export class NightShift {
 		const [feature = "", slice = ""] = label.split(" ");
 		const { commonDir, root, facts } = readRepo(this.#run.repo.root);
 		const { branch } = facts;
-		const at = { feature, slice, branch, commit: headOf(root) };
+		// Which step comes next changes nothing in a slice, so none above rests on it.
+		const at = {
+			...{ feature, slice, branch, commit: headOf(root) },
+			rests_above: false,
+		};
 		addChoice(commonDir, { kind: "procedure", ...at, ...told });
 	}
 

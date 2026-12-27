@@ -15,7 +15,7 @@ const read = (path) =>
 const WORKFLOW = "skills/_shared/briefs-and-approvals.md";
 
 const P01 =
-	"An approval is recorded only on the developer's own answer to a question that names this very file, at most 15 minutes old: never on a yes that somebody relays or remembers. It counts from the window of the worktree, from that of the main checkout, where a lead may ask, and through `odin run --answer-to`. Without one `odin approve record` refuses (`ask`, exit 1) and prints the question in `data.question` (**The Question That Records**). The sidecar keeps where the yes came from (option labels and question hashes only, never question or free-text content). A record from before this rule, with `provenance: null` or with an answer to something else, stays valid: ask nothing again for it.";
+	"An approval is recorded only on the developer's yes to a question that Odin printed for this very file: never on a yes that somebody relays or remembers, nor on one to a question in your own words. It counts from a window in any worktree of the repository, so a lead may ask, and through `odin run --answer-to`. Without one `odin approve record` refuses (`ask`, exit 1) and prints the question in `data.question` (**The Question That Records**). The sidecar keeps where the yes came from (option labels and question hashes only, never question or free-text content). A record from before this rule, with `provenance: null` or with an answer to something else, stays valid: ask nothing again for it.";
 
 const BEFORE = "the copy, never the file's time, which git does not keep.";
 const AFTER = "Before asking the developer to approve a later version, run";
@@ -29,16 +29,19 @@ describe("W3c S1 approval provenance prose, verbatim", () => {
 		expect(text).toContain(`${BEFORE}\n\n${P01}\n\n${AFTER}`);
 	});
 
-	it("the section on the question says how it is asked, and which own question counts", () => {
+	it("the section on the question says that only Odin's own records, and how it is asked", () => {
 		const section = read(WORKFLOW)
 			.split("\n## The Question That Records\n")[1]
 			.split("\n## ")[0]
 			.replaceAll("\n", " ");
 		for (const piece of [
+			"Only a question that Odin prints records an approval or an acceptance.",
+			"Never write one yourself: no answer to it is recorded.",
+			"`odin approve check <intent.md> <slice file> --slice <slice-id> --build`",
+			"`odin accept --check <slice file> <slice file> --commit <sha>`",
 			"Ask it as it is given: its header, which is its id, and its options in their order with their numbers.",
-			"It counts for each one that its text names as `<feature>/<file name>`",
-			"only with one of these labels word for word",
-			"Any other yes, such as the permission to build a later slice, records nothing",
+			"A yes counts for a day, until a later no or a change of what it covers.",
+			"ask the same question again and say that an option has to be picked.",
 		])
 			expect(count(section, piece), piece).toBe(1);
 	});

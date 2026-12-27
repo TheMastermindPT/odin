@@ -15,7 +15,8 @@
 // (`left`, run-uncommitted.ts); a line without it says nothing of them, so what an earlier
 // line says still stands.
 // An end says the tokens its turn used (`tokens`, and its cache reads `cached`; null
-// when unknown: run-usage.ts).
+// when unknown: run-usage.ts), and the commits that git told its session it made
+// (`commits`: run-commits.ts).
 // The newest turn decides what the next run does first: one with no end is followed
 // again, and one that asked waits for its answer. A question is answered when a later turn
 // of its session reached Claude: an undelivered one is dropped here, so the turn before it
@@ -82,6 +83,13 @@ export type Newest = {
 /** What was uncommitted at a line; absent when git could not say. */
 type WithLeft = { readonly left?: Left };
 
+/** What an end says of the work of its turn. */
+type WithWork = WithLeft & {
+	readonly tokens?: number | null;
+	readonly cached?: number | null;
+	readonly commits?: readonly string[];
+};
+
 type Line =
 	| ({
 			readonly event: "starting";
@@ -95,18 +103,14 @@ type Line =
 			readonly outcome: string;
 			readonly undelivered?: true;
 			readonly acted?: boolean;
-			readonly tokens?: number | null;
-			readonly cached?: number | null;
 	  } & Turn &
-			WithLeft)
+			WithWork)
 	| ({
 			readonly event: "asked";
 			readonly asked: string;
 			readonly aside?: true;
-			readonly tokens?: number | null;
-			readonly cached?: number | null;
 	  } & Turn &
-			WithLeft)
+			WithWork)
 	| ({ readonly event: "paused"; readonly until: string } & Turn)
 	| {
 			readonly event: "command";

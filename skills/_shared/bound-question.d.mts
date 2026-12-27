@@ -28,4 +28,6 @@ export declare const CHOICES: Readonly<
 	>
 >;
 
+export declare const QUESTION_MAX: number;
+
 export declare const acceptQuestion: (slices: readonly ToAccept[]) => Asked;

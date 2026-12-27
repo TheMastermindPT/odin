@@ -9,7 +9,7 @@
 // tied to it (said-answers.mjs), whatever the language it is asked in.
 //
 // Importable: isQuestionId, nameOf, approveQuestion, acceptQuestion, printed, questionAt,
-// writeWhole, dropOlder, CHOICES.
+// writeWhole, dropOlder, CHOICES, QUESTION_MAX.
 
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -30,8 +30,8 @@ import { realPosix } from "./real-path.mjs";
 const QUESTION_ID = /^[0-9a-f]{8}\.q$/;
 /** How long a question is kept: its panel may stay open for days. */
 const KEPT_MS = 14 * 24 * 60 * 60_000;
-/** A longer question is refused by the dialog of Claude Code. */
-const QUESTION_MAX = 1600;
+/** The most characters of a question that Odin writes (src/question-size.ts says why). */
+export const QUESTION_MAX = 1600;
 
 /** Whether `text` is the id of a question that Odin wrote for approvals or acceptances. */
 export const isQuestionId = (text) =>

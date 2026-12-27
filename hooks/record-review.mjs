@@ -2,6 +2,8 @@
 // reviewer hands back or stops, it appends one line to the review record
 // (skills/_shared/review-record.mjs): what the report's one result line says
 // (review-report.mjs) and which packet it is on. Never a finding, a prompt or a path.
+// The product choices that a reader of a contract names as open are kept apart, with the
+// list of the night (skills/_shared/open-choices.mjs).
 //
 // In auto mode an agent ends by calling SubagentHandback, and the call's `message` is its
 // report; else its closing text is (subagent-event.mjs agentReport). An agent that handed
@@ -12,12 +14,16 @@
 // 0; the review then reads as not on record, which asks a person.
 
 import { readFileSync } from "node:fs";
+import { nightAround } from "../skills/_shared/night.mjs";
+import { isNightSession } from "../skills/_shared/night-own.mjs";
+import { keepOpen } from "../skills/_shared/open-choices.mjs";
 import {
 	readIntentPackets,
 	readReviewRecord,
 	reviewShard,
 } from "../skills/_shared/review-record.mjs";
 import {
+	openLines,
 	REVIEW_ROLES,
 	readProof,
 	reviewReport,
@@ -97,6 +103,25 @@ function isTold(line, records) {
 	return newest?.via === "hand-back" && isSame(newest, line);
 }
 
+/** Whether a night is on in the repository, or the session began its turn in one. */
+const isNightIn = ({ top, common }) =>
+	isNightSession(top, top) || nightAround(common).on;
+
+/** Keeps the product choices that the report `text` on a contract names, for the packet
+    that `line` is about; nothing for one that no packet of `intents` is of. */
+function keepChoices(place, { line, text, intents }) {
+	const packet = intents.find((p) => p.packet_sha256 === line.packet_sha256);
+	if (packet === undefined || line.mode !== "intent") return;
+	const { role, open_choices: open, small_choices: small } = line;
+	keepOpen(place.common, {
+		text_sha256: packet.text_sha256,
+		role,
+		isNight: isNightIn(place),
+		lines: openLines(text),
+		count: open === null && small === null ? null : (open ?? 0) + (small ?? 0),
+	});
+}
+
 function record(event) {
 	const role = bareAgentName(event.agent_type);
 	if (!REVIEW_ROLES.includes(role)) return;
@@ -106,6 +131,7 @@ function record(event) {
 	if (place === null) return;
 	const { via, text } = report;
 	const { records } = readReviewRecord(place.common);
+	const intents = readIntentPackets(place.common, place.top).records;
 	const line = {
 		schema: 1,
 		at: new Date().toISOString(),
@@ -115,11 +141,12 @@ function record(event) {
 		via,
 		...saidIn(text, {
 			candidates: records.filter((r) => r.kind !== "review"),
-			intents: readIntentPackets(place.common, place.top).records,
+			intents,
 		}),
 	};
-	if (!isTold(line, records))
-		appendShardLine(reviewShard(place.common, place.top), line);
+	if (isTold(line, records)) return;
+	appendShardLine(reviewShard(place.common, place.top), line);
+	keepChoices(place, { line, text, intents });
 }
 
 try {

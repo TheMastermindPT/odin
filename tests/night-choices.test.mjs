@@ -85,10 +85,17 @@ describe("whether a slice may be built above a choice", () => {
 	it("a small one, or one that they kept, lets it", () => {
 		expect(above({ rests_above: false })).toBe(null);
 		expect(above({ rests_above: true }, { ruled: "keep" })).toBe(null);
-		expect(above({ kind: "finding" })).toBe(null);
 		expect(above({ slice: "s2" })).toBe(null);
 		expect(above({ feature: "beta" })).toBe(null);
 	});
+
+	it.each(["finding", "procedure"])(
+		"a %s that does not say whether slices rest on it does not",
+		(kind) => {
+			expect(above({ kind })).toContain("nobody said whether");
+			expect(above({ kind, rests_above: false })).toBe(null);
+		},
+	);
 
 	it.each([
 		["that rests above", { rests_above: true }, undefined, "slices above rest"],
