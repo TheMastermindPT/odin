@@ -215,6 +215,9 @@ describe("what a run judged", () => {
 		["names lines of the file alone", [...HAND, "src/a.mjs:1-5"], {}],
 		["ran in another folder", [...HAND, "src/a.mjs"], { cwd: "packages/x" }],
 		["is a script of the project", ["pnpm", "run", "mutation"], {}],
+		["is a script with the tool's name", ["npm", "run", "stryker"], {}],
+		["is a script with its name in it", ["yarn", "test:stryker"], {}],
+		["is a tool without a verb", ["vendor/bin/infection", "-j4"], {}],
 	])(
 		"cannot be told of one that %s: its report is to be read, not the run made again",
 		(_, command, { cwd }) => {

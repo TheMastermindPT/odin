@@ -5,8 +5,8 @@
 // A production file that the feature changes (mutation-run.ts isMutable) is owed while no
 // run judged it as it is at the head; one that only moved is as it was. The runs are those
 // of `odin queue` (skills/_shared/suite-runs.mjs) on a commit of the feature: of
-// `mutation.command`, of a known mutation tool, or of a package script with `mutat` in its
-// name. Nothing is guessed:
+// `mutation.command`, of a known mutation tool, or of a package script with `mutat` or a
+// tool in its name. Nothing is guessed:
 //   - A run judged the files that its words name, from the folder it ran in. When they name
 //     none (a whole run, a pattern, lines of a file, a script), only its report tells what
 //     it judged: that is said, so that nobody makes a long run again for nothing.
@@ -47,7 +47,11 @@ const VERBS = new Map([
 	["gremlins", "unleash"],
 	["cargo", "mutants"],
 ]);
-const SCRIPT = /^(?:pnpm|npm|yarn|bun)(?: run)? [\w:-]*mutat/;
+/** Those that need none, as the program itself. */
+const ALONE = /^(?:\S*[\\/])?(?:infection|cargo-mutants)(?:\.\w+)?(?: |$)/;
+/** A package script named for it, or for a tool. */
+const SCRIPT =
+	/^(?:pnpm|npm|yarn|bun)(?: run)? [\w:-]*(?:mutat|stryker|mutmut|infection)/;
 const DRY = /^--(?:dry-?run(?:-?only)?|list)$/i;
 
 const isTool = (words: readonly string[]): boolean => {
@@ -56,7 +60,8 @@ const isTool = (words: readonly string[]): boolean => {
 		const verb = VERBS.get(posix.parse(word.replaceAll("\\", "/")).name);
 		return verb !== undefined && verb === words[i + 1];
 	});
-	return isNamed || SCRIPT.test(words.join(" "));
+	const line = words.join(" ");
+	return isNamed || ALONE.test(line) || SCRIPT.test(line);
 };
 
 type Command = readonly string[] | null;
