@@ -15,7 +15,7 @@
 //
 // Importable: QUESTION_MAX, inOrder, oneLine, cutEnd, cutStart, listed, partial, Form.
 
-export const QUESTION_MAX = 1600;
+export { QUESTION_MAX } from "../skills/_shared/bound-question.mjs";
 
 const CUT = "...";
 

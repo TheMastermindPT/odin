@@ -12,10 +12,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { decisionOf, planAt } from "../src/run-decision.ts";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -34,6 +34,7 @@ import {
 	sliceText,
 } from "./helpers/next-fixtures.mjs";
 import { run } from "./helpers/run-window.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import {
 	commonDirOf,
 	git,
@@ -137,7 +138,7 @@ const statesIn = (dir) =>
 	status(dir).envelope.data.features[0].slices.map((s) => s.acceptance?.state);
 
 const accept = (dir, slice, sha) =>
-	odin(dir, ["accept", slice, "--commit", sha]).envelope;
+	acceptYes(dir, slice, "--commit", sha).envelope;
 
 const F1_PROOF = {
 	slice: "fix1",
@@ -315,10 +316,14 @@ describe("a slice approved after a review fix", () => {
 			expect(data.state).toBe("accept-again");
 			for (const said of [...gap.proofs, gap.reason])
 				expect(ask).toContain(said);
-			// `odin run` asks it with the same words, once.
+			expect(ask).toContain(
+				"; ask with odin accept --check, one call for each",
+			);
+			// `odin run` asks it with the same words, once, without the agent's part.
 			const { asked } = decisionOf(realPosix(dir), planAt(dir, []));
 			const { question } = JSON.parse(asked).questions[0];
 			expect(question.split(gap.reason)).toHaveLength(2);
+			expect(question).not.toContain("--check");
 			const { summary, data: checked } = odin(dir, [
 				...["accept", S1, "--commit", F, "--check"],
 			]).envelope;

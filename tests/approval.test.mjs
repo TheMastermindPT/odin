@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { approvedCopies } from "../skills/_shared/approval-copies.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
+import { onYesTo } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -115,7 +116,7 @@ describe("approval.mjs record", () => {
 			mkdirSync(dirname(path), { recursive: true });
 			writeFileSync(path, BRIEF);
 
-			const res = run("record", path);
+			const res = onYesTo(path, linked, () => run("record", path));
 			expect.soft(res.status, label).toBe(0);
 			const copy = `approved-${hashOf(path)}.md`;
 			const home = inLinked ? linked : main;
@@ -152,7 +153,8 @@ describe("approval.mjs record", () => {
 			const path = join(main, ".odin/artifacts/designs/brief.md");
 			mkdirSync(dirname(path), { recursive: true });
 			writeFileSync(path, BRIEF);
-			expect(run("record", path).status).toBe(0);
+			const recorded = onYesTo(path, main, () => run("record", path));
+			expect(recorded.status).toBe(0);
 			execGit(main, "add", "-A");
 			execGit(main, "commit", "-q", "-m", "brief approved");
 			const copy = join(

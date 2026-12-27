@@ -18,7 +18,6 @@ import { hostname } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
 import { humanAnswerAt } from "../src/human-answer.ts";
@@ -40,6 +39,7 @@ import {
 	world,
 	writtenSlice,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import {
 	commonDirOf,
 	git,

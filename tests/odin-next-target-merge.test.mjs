@@ -6,7 +6,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { targetMerges } from "../src/target-merge.ts";
 import {
 	approved,
@@ -27,6 +26,7 @@ import {
 	validation,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { onYesTo, recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -205,7 +205,9 @@ describe("the target merged while a slice is not accepted", () => {
 				`parse-v1 B2: no red at ${short(w.Y)}`,
 			]);
 			for (const b of ["B1", "B2"]) redAt(w.dir, w.Y, b, { base: w.X });
-			const accepted = odin(w.dir, ["accept"]).envelope;
+			const yes = { commit: w.Y };
+			const call = () => odin(w.dir, ["accept"]);
+			const accepted = onYesTo(join(w.dir, S1), w.dir, call, yes).envelope;
 			expect(accepted.data).toMatchObject({
 				decision: "recorded",
 				commit: w.Y,

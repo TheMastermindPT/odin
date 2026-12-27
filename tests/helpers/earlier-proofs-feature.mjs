@@ -13,9 +13,9 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { recordApproval } from "../../skills/_shared/approval.mjs";
 import { realPath } from "../../skills/_shared/real-path.mjs";
 import { runPreflight } from "../../skills/_shared/slice-preflight.mjs";
+import { recordApproval } from "./said-yes.mjs";
 import { scannerFacts } from "./scanner-facts.mjs";
 
 const dirs = [];

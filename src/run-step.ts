@@ -15,7 +15,7 @@ import { shellWords } from "../skills/_shared/shell-word.mjs";
 import type { Command, Envelope, ExitCode } from "./contract.ts";
 import { validate } from "./json-schema-check.ts";
 import { nextCommand } from "./next.ts";
-import { SUPPOSED, type Where } from "./next-parts.ts";
+import { ASK_WITH, SUPPOSED, type Where } from "./next-parts.ts";
 import { PICK_FEATURE } from "./next-scope.ts";
 import { BASE_MARK, type Step } from "./next-state.ts";
 import { preflightCommand } from "./preflight.ts";
@@ -221,7 +221,7 @@ const PERSON_NEXT = /^none \((.+)\)$/s;
 
 const personOf = (data: Data) => {
 	const { next, state, reason } = data;
-	const decision = PERSON_NEXT.exec(next)?.[1];
+	const decision = PERSON_NEXT.exec(next)?.[1]?.replace(ASK_WITH, "");
 	if (decision === undefined) throw refused(data);
 	// Its reason holds the way out when the window that asked is gone.
 	const isOpen = state === QUESTION_OPEN;

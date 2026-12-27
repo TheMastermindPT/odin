@@ -288,7 +288,7 @@ branch name. Preserve the chain so final validation can inspect the whole change
    rather than inventing them from a script name. Add deep review where required.
 6. Present the behavior now demonstrated, differences from agreed expectations,
    remaining uncertainty, findings/resolutions, and exact candidate identity.
-   In the normal lane, ask the human to accept, revise, or discard this
+   In the normal lane, ask the question of `odin accept --check` on this
    candidate; in fast, keep this report for the combined acceptance
    (**Lanes**). A discard choice is not blanket permission for destructive
    cleanup; preserve other work.

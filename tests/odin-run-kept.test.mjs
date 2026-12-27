@@ -9,7 +9,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { validate } from "../src/json-schema-check.ts";
@@ -34,6 +33,7 @@ import {
 	turn,
 	twoWorktrees as worktreesIn,
 } from "./helpers/run-window.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { commonDirOf, git, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -456,23 +456,7 @@ describe("an answer that is used too late", () => {
 	);
 
 	it(
-		"an approval recorded after a long wait: no proof, with the time of the answer and a way on",
-		() => {
-			const w = twoWorktrees();
-			answered(w.dir, "window", GAMES, "Old");
-			const { at } = answerOf(w.dir);
-			const proof = (now) => provenanceFor(`${w.main}/${S1}`, w.dir, { now });
-			expect(proof(Date.parse(at) + LATE)).toEqual({
-				provenance: null,
-				note: `no human answer in the last 15 min in this worktree; the last one was given at ${at}, too long ago to count: ask the developer again, then record it again`,
-			});
-			expect(proof(Date.parse(at)).provenance).not.toBe(null);
-		},
-		TIMEOUT,
-	);
-
-	it(
-		"an answer kept for a feature, recorded late from the main checkout: the same",
+		"an answer kept for a feature, recorded late from the main checkout: no proof, and how long one counts",
 		() => {
 			const w = twoWorktrees();
 			const { id, asked } = builtToAccept(w, [`--worktree=${w.dir}`], w.main);
@@ -484,7 +468,7 @@ describe("an answer that is used too late", () => {
 				now: Date.parse(at) + LATE,
 			});
 			expect(provenance).toBe(null);
-			expect(note).toContain(`was given at ${at}, too long ago to count`);
+			expect(note).toContain("One that odin run kept counts for 15 minutes");
 		},
 		TIMEOUT,
 	);

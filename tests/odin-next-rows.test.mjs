@@ -8,7 +8,6 @@
 import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { approvedCopyDir } from "../skills/_shared/approval-copies.mjs";
 import {
 	approved,
@@ -25,6 +24,7 @@ import {
 	validation,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, ignoredOdinRepo, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -60,7 +60,9 @@ describe("acceptance rows", () => {
 				who: "human",
 			});
 			expect(envelope.data.gate.state).toBe("void");
-			expect(envelope.next).toMatch(/^none \(the developer accepts s1 again: /);
+			expect(envelope.next).toMatch(
+				/^none \(the developer accepts s1 again: .*; ask with odin accept --check, one call for each commit and the questions in one panel\)$/,
+			);
 		},
 		TIMEOUT,
 	);

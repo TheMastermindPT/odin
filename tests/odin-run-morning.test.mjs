@@ -7,6 +7,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { runCli } from "../src/cli.ts";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import {
 	commit,
 	INTENT,
@@ -30,6 +31,7 @@ import {
 	turn,
 	twoWorktrees,
 } from "./helpers/run-window.mjs";
+import { onYesTo } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -78,7 +80,7 @@ const pick = (w, { data }, label) => {
 const optionsOf = ({ data }) =>
 	JSON.parse(data.asked).questions[0].options.map(({ label }) => label);
 const accept = (w, sha) =>
-	odin(w.dir, ["accept", join(w.main, S1), "--commit", sha]).envelope.data;
+	acceptYes(w.dir, join(w.main, S1), "--commit", sha).envelope.data;
 
 it(
 	"a choice about a finding, taken after the last acceptance, is told in the question before the pull request",
@@ -215,7 +217,9 @@ describe("a product choice of the night", () => {
 			put(w.main, S2, sliceText(doc));
 			expect(accept(w, w.Y).decision).toBe("recorded");
 			const record = () =>
-				odin(w.main, ["approve", "record", S2, "--slice", "s2-v1"]);
+				onYesTo(join(w.main, S2), w.main, () =>
+					odin(w.main, ["approve", "record", S2, "--slice", "s2-v1"]),
+				);
 			const stop = run(w);
 			expect(stop.data.state).toBe("night-choice");
 			expect(record()).toMatchObject({ exitCode: 2 });

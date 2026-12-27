@@ -15,7 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { checkApproval, recordApproval } from "../skills/_shared/approval.mjs";
+import { checkApproval } from "../skills/_shared/approval.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import {
@@ -25,6 +25,7 @@ import {
 } from "../skills/_shared/test-contract.mjs";
 import { validateArtifact } from "../skills/_shared/validate-artifact.mjs";
 import { runOdin } from "./helpers/odin.ts";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TEST_TIMEOUT = scaled(120_000);

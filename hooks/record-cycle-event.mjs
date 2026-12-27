@@ -29,7 +29,9 @@
 // approval.mjs record reads as the approval's provenance (W3c P3). A multiSelect answer
 // keeps every pick, each an offered label or `other`, joined as one string. A failed
 // write removes its temp file; when both the shard line and the last answer fail, both
-// are said. The answer to an overlap question of `odin run` is also kept under
+// are said. The answer to a question that Odin wrote for an approval or an acceptance, and
+// every "Request changes", is also kept under <git-common-dir>/odin/answers/, a file for
+// each (said-answers.mjs), so no window's answer is lost to another. The answer to an overlap question of `odin run` is also kept under
 // <git-common-dir>/odin/overlap-answers/ (overlap-answers.mjs), for `odin run --questions`
 // alone.
 // Lines go to this worktree's shard (cycles.mjs cycleShardPath), are keyed by the
@@ -61,6 +63,7 @@ import {
 import { withKept } from "../skills/_shared/kept-answer.mjs";
 import { keepOverlapAnswers } from "../skills/_shared/overlap-answers.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
+import { keepAnswers } from "../skills/_shared/said-answers.mjs";
 import {
 	isSource,
 	isTest,
@@ -432,8 +435,28 @@ function storeLastAnswer(place, event) {
 	};
 	const file = join(place.gitDir, "odin", "last-answer.json");
 	const kept = withKept(last, answerIn(file));
-	const problems = [writeLast(file, kept), storeOverlap(place, last)];
+	const problems = [
+		storeSaid(place, event, last),
+		writeLast(file, kept),
+		storeOverlap(place, last),
+	];
 	return problems.filter(Boolean).join("; ") || null;
+}
+
+/** Keeps what the panel said to a question that Odin wrote, and each "Request changes", in a
+    file of its own (said-answers.mjs): null, or why it could not be written. */
+function storeSaid({ common }, event, { at, session_id, worktree }) {
+	const { questions } = event.tool_input;
+	const { answers } = event.tool_response;
+	const given = questions.map((q) =>
+		Object.hasOwn(answers, questionText(q)) ? answers[questionText(q)] : null,
+	);
+	try {
+		keepAnswers(common, { at, session_id, worktree }, questions, given);
+	} catch (err) {
+		return `cannot keep the answer to a question of odin (${errorText(err)})`;
+	}
+	return null;
 }
 
 /** The answer in `file`; undefined without one, or when it cannot be read: it holds no

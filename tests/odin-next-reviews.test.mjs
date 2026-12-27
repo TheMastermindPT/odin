@@ -8,7 +8,6 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { postBuild } from "../src/next-state.ts";
 import { isRecordCommit, workUnder } from "../src/record-commits.ts";
 import {
@@ -30,6 +29,7 @@ import {
 	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

@@ -27,6 +27,7 @@ import {
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { onYesTo } from "./helpers/said-yes.mjs";
 import { toldClaude } from "./helpers/told-claude.mjs";
 
 const HELPER = fileURLToPath(
@@ -119,7 +120,9 @@ const project = () => {
 		check: (file: TextFile) => checkApproval(file.path, home),
 		/** `odin approve record`, which must succeed; the approved copy. */
 		record: (file: TextFile) => {
-			const { status, data } = odin("approve", "record", file.path);
+			const { status, data } = onYesTo(file.path, home, () =>
+				odin("approve", "record", file.path),
+			);
 			expect(status).toBe(0);
 			return textFile(String(data.copy));
 		},
@@ -432,10 +435,12 @@ describe("odin approve", () => {
 			),
 		);
 
-		const rec1 = runOdin(["approve", "record", slice1], main);
+		const record = (path: string, cwd: string) =>
+			onYesTo(path, cwd, () => runOdin(["approve", "record", path], cwd));
+		const rec1 = record(slice1, main);
 		expect(rec1.status).toBe(0);
 		// Both record and check from the linked worktree on the absolute path find parent in main.
-		const rec2FromWt = runOdin(["approve", "record", slice2], linked);
+		const rec2FromWt = record(slice2, linked);
 		expect(rec2FromWt.status).toBe(0);
 		expect((rec2FromWt.json().data as Record<string, unknown>).decision).toBe(
 			"recorded",

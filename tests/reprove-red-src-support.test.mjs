@@ -10,7 +10,6 @@ import { readdirSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import {
 	cleanup,
 	commitAll,
@@ -32,6 +31,7 @@ import {
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { runOdin } from "./helpers/odin.ts";
+import { recordApproval } from "./helpers/said-yes.mjs";
 
 afterEach(cleanup);
 

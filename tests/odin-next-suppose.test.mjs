@@ -7,12 +7,12 @@
 import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
 	INTENT,
 	next,
-	odin,
 	passedAt,
 	S1,
 	S2,
@@ -116,8 +116,8 @@ describe("a slice that waits for its acceptance", () => {
 			expect(day.state).toBe("accept-owed");
 			expect(day.next).toContain("accepts s1 at");
 			// The yes for s1 still finds its own proofs, below the commit of s2.
-			const accept = ["accept", S1, "--commit", w.Y];
-			expect(odin(w.dir, accept).envelope.data.decision).toBe("recorded");
+			const { envelope } = acceptYes(w.dir, S1, "--commit", w.Y);
+			expect(envelope.data.decision).toBe("recorded");
 			expect(stepOf(w.dir).next).toContain("accepts s2 at");
 		},
 		TIMEOUT,

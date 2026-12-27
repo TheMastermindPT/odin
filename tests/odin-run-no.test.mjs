@@ -5,13 +5,9 @@
 // odin-run-cut-off.test.mjs. The real `claude` is never called.
 
 import { afterEach, expect, it } from "vitest";
+import { accept } from "./helpers/accept-fixtures.mjs";
 import { commit, S1 } from "./helpers/next-fixtures.mjs";
-import {
-	accept,
-	pick,
-	s1Proven,
-	waitingWorld,
-} from "./helpers/night-fixtures.mjs";
+import { pick, s1Proven, waitingWorld } from "./helpers/night-fixtures.mjs";
 import { atCall, nightOn, run, turn } from "./helpers/run-window.mjs";
 import { temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
@@ -116,11 +112,14 @@ it(
 	() => {
 		const w = evening();
 		pick(w, run(w), NO);
-		expect(accept(w, S1, w.Y).data.decision).toBe("refused");
+		// On what they said themselves, with no answer of a fixture in its place.
+		const accepted = () =>
+			accept(w.main, S1, "--commit", w.Y).envelope.data.decision;
+		expect(accepted()).toBe("refused");
 		w.Y = commit(w.dir, "src/a.mjs", "export const a = 2;\n", "s1");
 		s1Proven(w, w.Y);
 		pick(w, run(w), "1. Accept");
-		expect(accept(w, S1, w.Y).data.decision).toBe("recorded");
+		expect(accepted()).toBe("recorded");
 		nightOn(w.main);
 		run(w, ["--max-steps", "1"], { during: turn(w, 1) });
 		expect(prompts(w)[0]).toMatch(/^\/odin:design .* s2$/);

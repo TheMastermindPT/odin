@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { decisionOf, planAt } from "../src/run-decision.ts";
-import { accept, answer } from "./helpers/accept-fixtures.mjs";
+import { accept, yesTo } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
@@ -69,7 +69,7 @@ describe("the acceptance of one slice", () => {
 		() => {
 			const w = world(temp());
 			provenAt(w.dir, w.Y, ONE);
-			answer(w.dir, "Accept s1?", "Accept");
+			yesTo(w.dir, w.Y);
 			expect(accept(w.dir, S1, "--commit", w.Y).exitCode).toBe(0);
 			const text = sliceText().replace("It works.", "It works well.");
 			approved(w.dir, S1, text, ["parse-v1"]);

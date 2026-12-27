@@ -14,9 +14,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { readShards } from "../src/proof-show.ts";
+import { answer, recordsIn } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
@@ -33,6 +33,7 @@ import {
 	world,
 	writtenWorld,
 } from "./helpers/next-fixtures.mjs";
+import { answerTo, recordAcceptance } from "./helpers/said-yes.mjs";
 import { commonDirOf, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -202,6 +203,21 @@ describe("the gate judges a slice once", () => {
 		return runPreflight.mock.calls.length;
 	};
 	const cacheOf = (dir) => join(commonDirOf(dir), "odin", "accepted-gaps");
+	/** The record of `odin accept` for s1 at `at`, on the developer's yes to the question that
+	    it prints; before that it is refused and leaves neither a record nor an answer. */
+	const acceptedOnYes = (w, at) => {
+		const call = () => odin(w.dir, ["accept", S1, "--commit", at]).envelope;
+		const before = [recordsIn(w.dir), existsSync(cacheOf(w.dir))];
+		const { data, next: way } = call();
+		expect(data.decision).toBe("refused");
+		expect(data.question.question).toContain(`commit ${short(at)}`);
+		expect(way).toBe(`none (the developer answers: ${data.question.question})`);
+		expect([recordsIn(w.dir), existsSync(cacheOf(w.dir))]).toEqual(before);
+		answerTo(w.dir, data.question, "1. Accept");
+		const done = call().data;
+		expect(done.decision).toBe("recorded");
+		return JSON.parse(readFileSync(done.record, "utf-8"));
+	};
 	/** s1 accepted by a record from before the gate, B2 without a run. */
 	const old = () => {
 		const w = world(temp());
@@ -216,10 +232,7 @@ describe("the gate judges a slice once", () => {
 		() => {
 			const w = world(temp());
 			passedAt(w.dir, w.Y, { base: w.X });
-			const { envelope } = odin(w.dir, ["accept", S1, "--commit", w.Y]);
-			expect(envelope.data.decision).toBe("recorded");
-			const kept = JSON.parse(readFileSync(envelope.data.record, "utf-8"));
-			expect(kept.proofs_checked).toBe(true);
+			expect(acceptedOnYes(w, w.Y).proofs_checked).toBe(true);
 			review(w.dir, "r", { branch: "feat/s1", commit: w.Y });
 			expect(
 				plansIn(() => {
@@ -324,11 +337,48 @@ describe("the gate judges a slice once", () => {
 			const on = { base: w.Y, slice: "fix1" };
 			preflightAt(w.dir, F, "acceptable", on);
 			redAt(w.dir, F, "F1", { ...on, test: "tests/f.test.mjs::F1: rejects" });
-			const { envelope } = odin(w.dir, ["accept", S1, "--commit", F]);
-			expect(envelope.data.decision).toBe("recorded");
-			const kept = JSON.parse(readFileSync(envelope.data.record, "utf-8"));
-			expect(kept).not.toHaveProperty("proofs_checked");
+			// The one way on is the developer's yes: not the old gap, nor its proof.
+			const { data, next: way } = next(w.dir).envelope;
+			expect(data.state).toBe("accept-again");
+			expect(way).toMatch(
+				/^none \(the developer accepts s1 again: .*; ask with odin accept --check, /,
+			);
+			expect(way).not.toMatch(/reprove-red|--unproven|\/odin:/);
+			expect(acceptedOnYes(w, F)).not.toHaveProperty("proofs_checked");
 			expect(slicesLine(w.dir)).toMatch(GAP);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a waived gap is asked in one question, whose yes records it as checked",
+		() => {
+			const w = world(temp());
+			preflightAt(w.dir, w.Y, "acceptable", { base: w.X });
+			redAt(w.dir, w.Y, "B1", { base: w.X });
+			const call = (...more) =>
+				odin(w.dir, ["accept", S1, "--commit", w.Y, ...more]).envelope;
+			// While a proof is missing there is no plain question that would pass it over.
+			expect(call().data).toMatchObject({
+				decision: "refused",
+				question: null,
+			});
+			const waiver = ["--unproven", "no database here"];
+			const { data, next: way } = call(...waiver);
+			expect(data.question.header).toBe("No proof");
+			expect(way).toBe(
+				`none (the developer answers: ${data.question.question})`,
+			);
+			expect(recordsIn(w.dir)).toEqual([]);
+			answer(w.dir, data.question.question, "Accept without proof");
+			expect(call("--check", ...waiver).data.question).toBeNull();
+			const done = call(...waiver).data;
+			expect(done.decision).toBe("recorded");
+			expect(JSON.parse(readFileSync(done.record, "utf-8"))).toMatchObject({
+				unproven: { proofs: ["parse-v1 B2 (red)"] },
+				proofs_checked: true,
+			});
+			expect(existsSync(cacheOf(w.dir))).toBe(false);
 		},
 		TIMEOUT,
 	);

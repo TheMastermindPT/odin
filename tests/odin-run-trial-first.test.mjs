@@ -6,7 +6,6 @@
 import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { S1, sliceText } from "./helpers/next-fixtures.mjs";
 import {
 	branchOf,
@@ -23,6 +22,7 @@ import {
 	run,
 	twoWorktrees,
 } from "./helpers/run-window.mjs";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

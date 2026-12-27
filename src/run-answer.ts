@@ -27,6 +27,8 @@ import {
 	readLastAnswer,
 } from "../skills/_shared/approval.mjs";
 import { withKept } from "../skills/_shared/kept-answer.mjs";
+import { realPosix } from "../skills/_shared/real-path.mjs";
+import { forgetNoes, keepAnswers } from "../skills/_shared/said-answers.mjs";
 import { listOf } from "./run-question.ts";
 import { plain } from "./run-show.ts";
 import type { Repo } from "./status-git.ts";
@@ -176,12 +178,15 @@ export const isAnswerTo = (
 
 /** Removes the human answer of `repo`'s worktree when it is to the questions `asked`. */
 export const dropAnswerTo = (
-	repo: Pick<Repo, "gitDir">,
+	repo: Pick<Repo, "gitDir"> & Partial<Pick<Repo, "commonDir" | "root">>,
 	asked: string,
 ): void => {
 	const { last } = readAnswerOf(repo);
 	if (last !== undefined && isAnswerTo(last.questions, asked))
 		dropAnswer(repo, last);
+	const { commonDir, root } = repo;
+	if (commonDir !== undefined && root !== undefined)
+		forgetNoes(commonDir, realPosix(root), (no) => isAnswerTo([no], asked));
 };
 
 /** Why the answer `last` does not count any more: when it was given. */
@@ -200,9 +205,19 @@ const isNewer = (file: string, { at }: Kept): boolean => {
 export const withdrawAnswer = (repo: Repo, id: string, { at }: Kept): void =>
 	dropAnswer(repo, { at, session_id: id });
 
-/** Writes the answer that the session `id` got. A decision kept there goes on with it
-    (skills/_shared/kept-answer.mjs). */
-export const keepAnswer = (repo: Repo, id: string, kept: Kept): void => {
+/** Writes the answer that the session `id` got to the questions `asked`. A decision kept there
+    goes on with it (skills/_shared/kept-answer.mjs). What it says to a question of Odin's is
+    kept for good (skills/_shared/said-answers.mjs). */
+export const keepAnswer = (
+	repo: Repo,
+	id: string,
+	kept: Kept,
+	asked: string | null,
+): void => {
+	const who = { at: kept.at, session_id: id, worktree: realPosix(repo.root) };
+	const given = kept.questions.map(({ answer }) => answer);
+	const questions = asked === null ? [] : (listOf(asked) ?? []);
+	keepAnswers(repo.commonDir, who, questions, given);
 	if (isNewer(fileOf(repo), kept)) return;
 	const own = { ...kept, session_id: id, worktree: repo.root };
 	putAnswer(repo, withKept(own, readAnswerOf(repo).last));
