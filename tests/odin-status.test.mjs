@@ -23,7 +23,6 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { contentHashOf } from "../skills/_shared/approval-match.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runCli } from "../src/cli.ts";
@@ -31,6 +30,7 @@ import { danglingLink } from "./helpers/dangling-link.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(60_000);

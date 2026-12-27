@@ -6,14 +6,13 @@
 
 import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { cycleShardPath } from "../skills/_shared/cycles.mjs";
 import { envelopeSchema } from "../src/contract.ts";
 import { statusCommand } from "../src/status.ts";
 import { relative } from "../src/status-read.ts";
 import { validate } from "./helpers/json-schema.ts";
 import { board } from "./helpers/maps.mjs";
+import { recordAcceptance, recordApproval } from "./helpers/said-yes.mjs";
 import {
 	commonDirOf,
 	docText,

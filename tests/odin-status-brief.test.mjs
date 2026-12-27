@@ -12,8 +12,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { danglingLink } from "./helpers/dangling-link.mjs";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import {
 	featureFile,
 	git,

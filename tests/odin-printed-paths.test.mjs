@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { runCli } from "../src/cli.ts";
 import { INTENT, S1, sliceText, world } from "./helpers/next-fixtures.mjs";
+import { onYesTo } from "./helpers/said-yes.mjs";
 import {
 	featureFile,
 	git,
@@ -74,7 +75,8 @@ describe("a .odin/ path Odin prints, in a linked worktree", () => {
 			const { next } = status(wt).envelope;
 			const line = /odin (approve record [^)]+)\)$/.exec(next)?.[1];
 			expect(line).toBe(`approve record ${INTENT}`);
-			const res = odin(wt, ...shellWords(line));
+			const record = () => odin(wt, ...shellWords(line));
+			const res = onYesTo(join(main, INTENT), wt, record);
 			expect(res.exitCode, res.summary).toBe(0);
 			expect(res.data).toMatchObject({
 				decision: "recorded",

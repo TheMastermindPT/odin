@@ -11,10 +11,10 @@
 import { existsSync, utimesSync } from "node:fs";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import {
 	FEATURES,
 	featureFile,

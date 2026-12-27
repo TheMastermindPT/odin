@@ -8,7 +8,6 @@
 
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { runCli } from "../src/cli.ts";
 import { planAt } from "../src/run-decision.ts";
 import { openTrial } from "../src/run-trial.ts";
@@ -31,6 +30,7 @@ import {
 	tip,
 } from "./helpers/night-fixtures.mjs";
 import { atCall, nightOff, nightOn, run } from "./helpers/run-window.mjs";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

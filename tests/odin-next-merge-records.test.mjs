@@ -6,7 +6,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { sliceWork, startAfter } from "../src/slice-start.ts";
 import { targetMerges } from "../src/target-merge.ts";
 import {
@@ -20,6 +19,7 @@ import {
 	sliceText,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

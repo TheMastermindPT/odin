@@ -11,10 +11,9 @@
 import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { contractHash } from "../skills/_shared/test-contract.mjs";
 import {
-	accept,
+	acceptYes as accept,
 	aTest,
 	on,
 	owedOf,
@@ -39,6 +38,7 @@ import {
 	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { commonDirOf, git, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

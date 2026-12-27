@@ -4,7 +4,6 @@
 // lookup would have refused, and the fast lane's records.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
 import { envelopeSchema } from "../src/contract.ts";
 import { nextCommand } from "../src/next.ts";
@@ -28,6 +27,7 @@ import {
 	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

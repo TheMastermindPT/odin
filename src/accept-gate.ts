@@ -65,9 +65,11 @@ export type AcceptPlace = {
 	readonly decisionNotes?: readonly string[];
 	/** The folder for the lists that a long question names (missingAt gives it). */
 	readonly lists: string;
+	/** False when only a fix round was judged (missingAt gives it). */
+	readonly isWhole?: boolean;
 };
 
-type Asked = Omit<AcceptPlace, "kept" | "decisionNotes" | "lists">;
+type Asked = Omit<AcceptPlace, "kept" | "decisionNotes" | "lists" | "isWhole">;
 
 /** The folder of the repository for the lists that a long question names. */
 const LISTS = "odin/unproven";
@@ -109,14 +111,17 @@ export const missingAt = (
 	readonly notes: readonly string[];
 	readonly decisionNotes: readonly string[];
 	readonly lists: string;
+	/** Whether the slice's own contracts were judged, not a fix round alone. */
+	readonly isWhole: boolean;
 } => {
 	const r = readNext(place.worktree, place.cwd);
 	const { feature, index } = sliceAt(r, place);
 	const gate = new SliceGate(r, feature);
 	const isAgain = (feature.slices[index]?.acceptance?.commit ?? null) !== null;
-	const owed = gate
-		.judged(index, place.commit)
-		.flatMap((built) => missingOf(r.sliceLook, built, isAgain));
+	const judged = gate.judged(index, place.commit);
+	const owed = judged.flatMap((built) =>
+		missingOf(r.sliceLook, built, isAgain),
+	);
 	const suite = missingSuite(gate, place.commit);
 	const kept = gate.keptGap(index, place.commit);
 	const told = keptNotes(feature.slices[index]?.id, kept);
@@ -129,6 +134,7 @@ export const missingAt = (
 		notes: [...r.notes],
 		decisionNotes: [...new Set(toJudge)],
 		lists: `${realPosix(r.commonDir)}/${LISTS}`,
+		isWhole: judged.some(({ isFix }) => isFix !== true),
 	};
 };
 

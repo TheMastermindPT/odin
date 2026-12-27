@@ -8,7 +8,6 @@ import { readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { waiverQuestion } from "../src/accept-gate.ts";
 import { judgeBuilt, missingOf } from "../src/next-state.ts";
 import {
@@ -27,6 +26,7 @@ import {
 	short,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { git, gitDirOf, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 

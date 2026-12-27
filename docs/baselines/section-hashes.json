@@ -2,9 +2,10 @@
 	"skills/_shared/briefs-and-approvals.md": {
 		"(preamble)": "5340ef35c5dff55f5b38b566abc71795fc34f9232999e4d195658390dc01a9bb",
 		"Feature Folder And Flat Brief Layout": "b5f317a7a0e7748e27ea0bdd5e927d76675246f7aa4f085d7afd18391390717c",
-		"Contract Identity And Approvals": "87f8c005576b48fa7f3e553b59bd41d982fcc745c8336f7dd20e8fb5b5b9fa7f",
-		"Building On The Approval": "2d28b3604a77684e5016941283a07b57f95a62aa98a83759d38550cf4c93b3fd",
-		"Slice Candidate Acceptance": "40df1fb50e40ac370beb768ca7cbe5a3a40f61391660fcd266241ab5bc323012"
+		"Contract Identity And Approvals": "2de6e35fe5fe6e80f65edefd9efd091267a6f2961a217a61ea893b3628c6891b",
+		"The Question That Records": "370030c7448175cc7fa99fbd6df8d68ecbb590df9af71389d843a861b193a124",
+		"Building On The Approval": "0e9ca169d89aebb8b1454086b6cef9a8b3e0e501d3ff277450ff8006ee0b5385",
+		"Slice Candidate Acceptance": "ddd5c508dc456b8526f383377a14be8c127589720c17c329f407cbca30abba6b"
 	},
 	"skills/_shared/candidate-workflow.md": {
 		"(preamble)": "9a38d4c47b8d1759e8ce221d41d01945e9ab4d98c643de215fce7c42ff22cfc0",
@@ -13,7 +14,7 @@
 		"Workspace And Authority": "fcde0df3db67a8ed8dc664b41ed5e8c91322c1e5834e29feb6287e1316dfbd4a",
 		"Lanes": "b5f651aedd4455c4f7ce8dcef17d851874ceb667258ebcd1e3517f676ba77815",
 		"Candidate Identity": "115d239cd56f6d1bc8507714626f53a9faf24158d03fa214aec74e167761a622",
-		"Slice Loop": "63ef947774b115b81a8e1800cfa2b5e527083a0eb71919e76886810cef332d9d",
+		"Slice Loop": "537e7f25a42943bce50ac7b064cead439aa97722ede3e7649d4246e6ba86305c",
 		"Integration": "11da6c79b1df878bc2156e5694be319545c798bf65d0fddf3d640909c06b6b49",
 		"States And Evidence": "43032e80e35290e5d2a584ebfeecf134d3bddab0c3b4f1cdcca5429dec89fc71",
 		"odin Problems": "f3074cdc66b1cfbed1c69df71b10cabfa20409c9bc15abab18bb393a6fae4277"
@@ -29,15 +30,15 @@
 		"Config And Paths In A Linked Worktree": "0d1d58df6baf4dc6d5513231cc0914ef9067e0c4c54e8e1a0c4c2ef4e54aaf99",
 		"Diagnostics, Status, And Decisions": "3720632fde2016a78a08fc9a85b46305583614b263c99eb2747486f5061db281",
 		"odin Problems": "bfe2ee045c8041e6e27bd091400c8c730b5a9e78faa5f6748b689952383ae67a",
-		"Slice Acceptance": "ad5455750b7c214636a8ef11a9b2d5fb479ab505bf69d52473dac2c776ced8f8",
+		"Slice Acceptance": "6c97cb40331447e3348eb5b7cce4f97d2e2eb96a729819096cb424319b9a721f",
 		"Proof Record": "78167b5626fd7eabfb16e3fd60061769a2f12e74667433e39ee35e9248f2f032",
 		"Both Halves Of A Red Proof": "7a2fb15e3923edbc51b6afa4d1a4525de014a610eb3289e5fd74625ff9d4433c",
 		"Several Tests In One Call": "e295ab075950e420db3dd2e6fb09be50b9138069806e2af91843cc4d93e9e776",
 		"Re-proof Links And Follow-Up Runs": "c9a7640f42fba3e4ba6006849db32736bf8e46930a0d019bb7869fec4098a250",
 		"The Developer's Decisions": "6990f9c44b528353a96884937d0ba3cb45373dc27f2d0079ea6cbc693eb483f6",
 		"Next Step": "18d190d7f82d7b790dd98a0c5bd37cbb0794712a996e702a712c831ae6bb7ccd",
-		"Running The Steps": "e34b0ee0288ebfa80e3846b5b22050a12a3aa9756c3f4012f9388bed6b32204f",
-		"Heavy Commands Take Turns": "7b4d824c25ccd78830e5487c8d08523e2e7c9ed3e1e9346b95cbb50e17c95c71",
+		"Running The Steps": "0b9b2c733c27241d4ab52bd00d42e6347484edc70f5da0882666325988bc6fab",
+		"Heavy Commands Take Turns": "52909c65eb73f136c504f683d2275ec644bf24b3a763304d9723b07e45e8ad04",
 		"The Night": "d452bcbe7e03ff0da7f4150294aac3ce6718f560532202f310fbeb203eb362cf",
 		"Removing A Worktree": "4dde81506682b9233e9955ffdead3b7b9adc70d77772b70626905128a9e85e38",
 		"Worked-Out Arguments, --get And NEXT": "0811e2732cff9814ee2d9ea7bb6297a45d0be0877d760f51ec19e2c4c051b7e9"

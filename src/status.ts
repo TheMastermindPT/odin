@@ -27,13 +27,15 @@
 // line, first on the card, appear only while it is on, something is postponed, or its
 // files cannot be read.
 //
-// It writes nothing: no file, no index refresh (every git call `--no-optional-locks`),
+// It writes nothing, but for what it keeps to be fast in the git folder (gap-cache.ts):
+// no file, no index refresh (every git call `--no-optional-locks`),
 // no approval stamp (inspectApproval, never checkApproval or recordApproval). It is a
 // report, never a gate: ok is always exit 0, a `reconcile` next step (something broken
 // or contradictory) included; a cwd in no repository, any argument (but one `<slice>`
 // after `--resolve`), or `--all` with `--brief`, or `--resolve` with either, is a
 // broken call (exit 2).
 
+import { acceptedGaps } from "./accepted-gaps.ts";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
 import { guidanceStaleness } from "./guidance-staleness.ts";
@@ -60,7 +62,9 @@ const plain = (cwd: string): CommandResult => {
 	const next = statusNext(parts.next);
 	const night = nightView(read.repo.commonDir);
 	const atNight = nightLines(night);
-	const card = cardLines(parts, guidance, decided);
+	const { gaps, untold } = acceptedGaps(read, read.picked.current);
+	const byId = new Map(gaps.map(({ id, text }) => [id, text]));
+	const card = cardLines(parts, guidance, decided, byId);
 	return {
 		status: "ok",
 		exitCode: 0,
@@ -72,7 +76,12 @@ const plain = (cwd: string): CommandResult => {
 			...(atNight.length === 0 ? {} : { night }),
 			lines: [...atNight, ...card, `NEXT: ${next}`],
 		},
-		diagnostics: [...read.diagnostics, ...diagnostics, ...mergeNotes(read)],
+		diagnostics: [
+			...read.diagnostics,
+			...diagnostics,
+			...untold,
+			...mergeNotes(read),
+		],
 		next,
 	};
 };

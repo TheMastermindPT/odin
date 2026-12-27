@@ -12,7 +12,6 @@ import { hostname } from "node:os";
 import { relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { runCli } from "../src/cli.ts";
 import { toEnvelope } from "../src/contract.ts";
@@ -29,6 +28,7 @@ import {
 	PLAIN_PAGES,
 	putMap,
 } from "./helpers/maps.mjs";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import {
 	commonDirOf,
 	featureFile,

@@ -24,9 +24,12 @@
 // Importable: featureOutcome.
 
 import { isSettled } from "./acceptance-state.ts";
+import { acceptedGaps, acceptedLine } from "./accepted-gaps.ts";
 import { workBefore } from "./fix-base.ts";
 import { suiteStop } from "./hand-merge.ts";
+import { tellMutation } from "./mutation-owed.ts";
 import {
+	ASK_WITH,
 	buildOwed,
 	type Call,
 	firstBase,
@@ -51,6 +54,7 @@ import {
 	type Step,
 	short,
 	step,
+	Unsure,
 	unsure,
 } from "./next-state.ts";
 import { sliceCandidate } from "./slice-candidate.ts";
@@ -103,7 +107,7 @@ const acceptAgain = (slice: SliceView): Step | null => {
 	return step({
 		state: "accept-again",
 		stage: "implement",
-		next: `none (the developer accepts ${slice.id} again: ${reason}${gapsOf([slice])})`,
+		next: `none (the developer accepts ${slice.id} again: ${reason}${gapsOf([slice])}${ASK_WITH})`,
 		reason: `the acceptance of ${slice.id} is void`,
 		gate: { name: "acceptance", state: "void", evidence: [reason] },
 	});
@@ -116,7 +120,7 @@ type Stand = { readonly id: string; readonly commit: string };
 const isFixVoid = (slice: SliceView): boolean =>
 	slice.acceptance?.state === "void" && stoodCommit(slice) !== null;
 
-/** The one question for the slices that only a deep-review fix voids; `commitOf` gives the
+/** The one step for the slices that only a deep-review fix voids; `commitOf` gives the
     commit each is accepted again at. */
 const acceptTogether = (
 	slices: readonly SliceView[],
@@ -129,7 +133,7 @@ const acceptTogether = (
 	return step({
 		state: "accept-again",
 		stage: "implement",
-		next: `none (the developer accepts ${named} again, with one answer for all, then odin accept for each: deep-review fixes changed them after they were accepted${gapsOf(slices)})`,
+		next: `none (the developer accepts ${named} again, then odin accept for each: deep-review fixes changed them after they were accepted${gapsOf(slices)}${ASK_WITH})`,
 		reason: `the acceptance of ${slices.map(({ id }) => id).join(", ")} is void by a deep-review fix alone`,
 		gate: {
 			name: "acceptance",
@@ -554,6 +558,13 @@ class FeatureWalk {
 		);
 	}
 
+	/** Says what the accepted slices stand without (accepted-gaps.ts). */
+	tellGaps(): void {
+		const { gaps, untold } = acceptedGaps(this.r.read, this.feature);
+		for (const line of [...gaps.map(acceptedLine), ...untold])
+			this.r.notes.add(line);
+	}
+
 	ending(left: Left): Placed {
 		const again = this.againTogether();
 		if (again !== null) return again;
@@ -568,6 +579,7 @@ class FeatureWalk {
 		);
 		if (missing.length > 0)
 			return { where, step: slicesApart(this.r.branch, missing) };
+		this.tellGaps();
 		const intent =
 			this.feature.intent?.file ?? `${this.feature.path}/intent.md`;
 		const end: Ending = {
@@ -589,7 +601,20 @@ class FeatureWalk {
 			later: laterSlice(this.r, this.feature),
 			isSupposed: this.suppose.accepted,
 		};
-		return { step: postBuild(this.r.chainLook, end), where };
+		const step = postBuild(this.r.chainLook, end);
+		const { doc, head } = end;
+		tellMutation(this.r, { doc, base: this.wholeBase(range), head }, step);
+		return { step, where };
+	}
+
+	/** The base of the whole feature, or that of its last slice when nothing tells it. */
+	wholeBase({ base, candidate }: Range): string {
+		try {
+			return this.featureBase(candidate);
+		} catch (error) {
+			if (error instanceof Unsure) return base;
+			throw error;
+		}
 	}
 }
 

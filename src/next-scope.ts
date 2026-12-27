@@ -22,6 +22,7 @@ import type { OpenAsk } from "../skills/_shared/asks.mjs";
 import { DETACHED } from "../skills/_shared/cycles.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { suiteStop } from "./hand-merge.ts";
+import { tellMutation } from "./mutation-owed.ts";
 import { openFeatures } from "./next-finished.ts";
 import {
 	buildOwed,
@@ -140,7 +141,9 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		toAccept: [],
 		later: null,
 	} as const;
-	return { where: where(lane), step: postBuild(r.chainLook, end) };
+	const after = postBuild(r.chainLook, end);
+	tellMutation(r, { doc: shown, base, head: tip }, after);
+	return { where: where(lane), step: after };
 };
 
 type Brief = {

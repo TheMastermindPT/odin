@@ -7,7 +7,8 @@
 //   feature: <slug> (<why it is current>[; <n> features name it]) | none | unavailable: <reason>
 //   [intent: <approval> (<status>)]
 //   [slices: <NN-id> <approval> (<status>)[, accepted @ <sha>
-//     [ without proof of <what>: <why>] | awaiting acceptance | acceptance void: <why> | acceptance broken] · ...]
+//     [ without proof of <what>: <why> (<n> proofs) | with <n> proofs not on record: <what>]
+//     | awaiting acceptance | acceptance void: <why> | acceptance broken] · ...]
 //   [other features: <slug>, ...]
 //   [developer decisions: <n>[, the newest 5 here] (times in UTC), kept in <folders>
 //     | none readable[; <k> unreadable (see diagnostics)]]
@@ -24,6 +25,7 @@
 // Missing data reads `unavailable: <reason>`, an empty answer `none`: never a bare 0.
 
 import type { Unproven } from "../skills/_shared/acceptance.mjs";
+import { unprovenText } from "./accepted-gaps.ts";
 import { countStates, type GuidanceReport } from "./guidance-staleness.ts";
 import type { Unavailable } from "./stats-log.ts";
 import type {
@@ -97,17 +99,27 @@ const approvalLabel = (approval: Approval): string =>
 const fileLabel = (view: FileView): string =>
 	`${approvalLabel(view.approval)} (${statusLabel(view.status)})`;
 
-const unprovenLabel = (unproven: Unproven | undefined): string =>
-	unproven === undefined
-		? ""
-		: ` without proof of ${unproven.proofs.join(", ")}: ${unproven.reason}`;
+/** What each accepted slice stands without, by its id (accepted-gaps.ts). */
+type Gaps = ReadonlyMap<string, string>;
 
-const acceptanceLabel = ({ acceptance }: SliceView): string => {
+/** What the slice `id` stands without; its own record says it when `gaps` could not be
+    read. */
+const gapLabel = (
+	id: string,
+	unproven: Unproven | undefined,
+	gaps: Gaps,
+): string => {
+	const own = unproven === undefined ? "" : unprovenText(unproven);
+	const text = gaps.get(id) ?? own;
+	return text === "" ? "" : ` ${text}`;
+};
+
+const acceptanceLabel = ({ id, acceptance }: SliceView, gaps: Gaps): string => {
 	switch (acceptance?.state) {
 		case undefined:
 			return "";
 		case "accepted":
-			return `, accepted @ ${acceptance.commit.slice(0, 7)}${unprovenLabel(acceptance.unproven)}`;
+			return `, accepted @ ${acceptance.commit.slice(0, 7)}${gapLabel(id, acceptance.unproven, gaps)}`;
 		case "awaiting":
 			return ", awaiting acceptance";
 		case "void":
@@ -150,6 +162,7 @@ const featureLines = (
 	features: Features,
 	picked: CurrentBy | null,
 	branch: string,
+	gaps: Gaps,
 ): string[] => {
 	if ("status" in features) return [`feature: ${gap(features)}`];
 	const current = features.find((f) => f.current);
@@ -157,7 +170,7 @@ const featureLines = (
 	if (current === undefined) return ["feature: none"];
 	const why = pickedWhy(current, features, picked, branch);
 	const slices = current.slices.map(
-		(s) => `${sliceName(s)} ${fileLabel(s)}${acceptanceLabel(s)}`,
+		(s) => `${sliceName(s)} ${fileLabel(s)}${acceptanceLabel(s, gaps)}`,
 	);
 	return [
 		`feature: ${current.slug}${why}`,
@@ -231,16 +244,18 @@ const guidanceLines = (report: GuidanceReport): string[] => {
 };
 
 /** The card's lines for what status read, with the guidance line when `guidance` has
-    something to show and the lines of the developer's `decisions` (status-decisions.ts). */
+    something to show, the lines of the developer's `decisions` (status-decisions.ts) and
+    what the accepted slices stand without (`gaps`). */
 export const cardLines = (
 	input: CardInput,
 	guidance: GuidanceReport,
 	decisions: readonly string[],
+	gaps: Gaps,
 ): string[] => [
 	`repo: ${input.root}`,
 	headLine(input.git),
 	worktreeLine(input.git),
-	...featureLines(input.features, input.current_by, input.git.branch),
+	...featureLines(input.features, input.current_by, input.git.branch, gaps),
 	...decisions,
 	briefsLine(input.briefs),
 	activityLine(input.activity),

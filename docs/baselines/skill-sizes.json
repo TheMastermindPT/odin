@@ -43,10 +43,10 @@
 	},
 	{
 		"skill": "design",
-		"skill_md_bytes": 19341,
+		"skill_md_bytes": 19458,
 		"references_bytes": 0,
-		"total_bytes": 19341,
-		"est_tokens": 4836
+		"total_bytes": 19458,
+		"est_tokens": 4865
 	},
 	{
 		"skill": "diagnose",
@@ -78,10 +78,10 @@
 	},
 	{
 		"skill": "implement",
-		"skill_md_bytes": 23259,
+		"skill_md_bytes": 23686,
 		"references_bytes": 0,
-		"total_bytes": 23259,
-		"est_tokens": 5815
+		"total_bytes": 23686,
+		"est_tokens": 5922
 	},
 	{
 		"skill": "init",
@@ -127,17 +127,17 @@
 	},
 	{
 		"skill": "revise",
-		"skill_md_bytes": 9302,
+		"skill_md_bytes": 9460,
 		"references_bytes": 0,
-		"total_bytes": 9302,
-		"est_tokens": 2326
+		"total_bytes": 9460,
+		"est_tokens": 2365
 	},
 	{
 		"skill": "validate",
-		"skill_md_bytes": 23996,
+		"skill_md_bytes": 24286,
 		"references_bytes": 4942,
-		"total_bytes": 28938,
-		"est_tokens": 7235
+		"total_bytes": 29228,
+		"est_tokens": 7307
 	},
 	{
 		"skill": "wayfinder",

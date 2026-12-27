@@ -9,7 +9,7 @@
 // code, a test or its support, a tool's config, a generated file. A command with no place
 // for the files runs whole, and the notes say so: Odin never claims a scope it did not give.
 //
-// Importable: mutationRun.
+// Importable: mutationRun, isMutable.
 
 import { takesFiles, withFiles } from "../skills/_shared/mutation-words.mjs";
 import { loadOdinConfig, sharedNote } from "../skills/_shared/odin-config.mjs";
@@ -53,7 +53,8 @@ const requireCandidate = (root: string): void => {
 		);
 };
 
-const isMutable = (path: string): boolean =>
+/** Production code: what a mutation run may change. */
+export const isMutable = (path: string): boolean =>
 	isSource(path) &&
 	!isTestTree(path) &&
 	!isToolConfig(path) &&

@@ -11,9 +11,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordApproval } from "../skills/_shared/approval.mjs";
 import { realPath } from "../skills/_shared/real-path.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
+import { recordApproval } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const history = vi.hoisted(() => ({ calls: 0, fail: false }));

@@ -51,6 +51,20 @@ describe("the acceptance prose", () => {
 		expect(checkpoint).toContain("ask the question in `data.question` word");
 	});
 
+	it("each place that has an acceptance asked names the check that prints its question", () => {
+		expect(read("skills/_shared/candidate-workflow.md")).toContain(
+			"In the normal lane, ask the question of `odin accept --check` on this\n   candidate;",
+		);
+		const once = "one call for each commit and the questions in one panel";
+		expect(section(implement, "4. Human Checkpoint")).toContain(once);
+		expect(
+			section(
+				read("skills/_shared/briefs-and-approvals.md"),
+				"Slice Candidate Acceptance",
+			).replaceAll("\n  ", " "),
+		).toContain(`run \`odin accept --check\`, ${once}`);
+	});
+
 	it("implement names the review in the fix contract, as status reads it", () => {
 		expect(implement).toContain("its first line `Review: <review-path>`");
 	});

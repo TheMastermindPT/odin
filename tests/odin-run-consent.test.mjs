@@ -8,7 +8,7 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
-import { recordApproval } from "../skills/_shared/approval.mjs";
+import { checkApprovals, recordApproval } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { dropAnswer, dropAnswerTo, readAnswerOf } from "../src/run-answer.ts";
 import {
@@ -179,7 +179,7 @@ describe.each(FROM)("an approval, asked in the window at %s", (from) => {
 			expect(question).not.toContain(INTENT);
 			kept(w, from, data, "1. Approve");
 			const intent = `${w.main}/${INTENT}`;
-			expect(recordApproval(intent, ["alpha"], w[from]).provenance).toBe(null);
+			expect(recordApproval(intent, ["alpha"], w[from]).decision).toBe("ask");
 		},
 		TIMEOUT,
 	);
@@ -317,17 +317,23 @@ describe.each(FROM)("an approval, asked in the window at %s", (from) => {
 	);
 });
 
-/** A panel of a session's own, which `odin run` knows nothing of. */
-const ownPanel = (yes) =>
+/** A panel of a session's own words, which prove nothing. */
+const ownPanel = (yes, what = S1) =>
 	JSON.stringify({
 		questions: [
 			{
-				question: `${yes} s1?`,
+				question: `${yes} ${what}?`,
 				header: yes,
 				options: [{ label: yes }, { label: "Request changes" }],
 			},
 		],
 	});
+
+/** The panel that Odin prints for the approval of s1, in the window at `from`. */
+const odinPanel = (w, from) => {
+	const { question } = checkApprovals([sliceOf(w)], w[from], ["parse-v1"]);
+	return JSON.stringify({ questions: [question] });
+};
 
 describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	const approvedOn = (w, text) => {
@@ -378,7 +384,7 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
-		"a session's own Approve of the text of now lifts a kept no and a kept yes to an older text",
+		"a yes to the question that Odin prints lifts a kept no and a kept yes to an older text",
 		() => {
 			for (const label of ["1. Approve", "2. Request changes"]) {
 				const w = twoWorktrees(temp());
@@ -387,9 +393,13 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 				answered(w[from], "window", GAMES, "Old");
 				expect(record(w, from).decision, label).toBe("ask");
 				answered(w[from], "window", ownPanel("Approve"), "Approve");
+				expect(record(w, from).decision, label).toBe("ask");
+				answered(w[from], "window", odinPanel(w, from), "1. Approve");
 				expect(record(w, from), label).toMatchObject({
 					decision: "recorded",
-					provenance: { questions: [{ header: "Approve" }] },
+					provenance: {
+						questions: [{ header: expect.stringMatching(/\.q$/) }],
+					},
 				});
 			}
 		},
@@ -397,7 +407,7 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
-		"a session's own Approve lifts no kept no to the same text, nor from where another slice runs",
+		"a session's own Approve lifts no kept no, wherever it was given",
 		() => {
 			const w = twoWorktrees(temp());
 			kept(w, from, askedOn(w, from, textOf("B1")), "2. Request changes");
@@ -418,15 +428,14 @@ describe.each(FROM)("a newer answer in the window at %s", (from) => {
 	);
 
 	it(
-		"with no approval kept, a session's own question counts as always",
+		"with no approval kept, only the question that Odin prints counts",
 		() => {
 			const w = twoWorktrees(temp());
 			writeFileSync(sliceOf(w), textOf("B1"));
 			answered(w[from], "window", ownPanel("Approve"), "Approve");
-			expect(record(w, from)).toMatchObject({
-				decision: "recorded",
-				provenance: { questions: [{ header: "Approve" }] },
-			});
+			expect(record(w, from).decision).toBe("ask");
+			answered(w[from], "window", odinPanel(w, from), "1. Approve");
+			expect(record(w, from).decision).toBe("recorded");
 		},
 		TIMEOUT,
 	);
@@ -541,7 +550,7 @@ describe("what changes nothing about a yes", () => {
 			expect(record(w, "dir").provenance?.questions[0].header).toBe(data.id);
 			// Nobody was asked about that one.
 			const s2 = recordApproval(other, ["two-v1"], w.dir);
-			expect(s2.provenance).toBe(null);
+			expect(s2.decision).toBe("ask");
 		},
 		TIMEOUT,
 	);
@@ -583,7 +592,7 @@ describe.each(FROM)(
 						decision: "recorded",
 						provenance: { questions: [{ header: data.id }] },
 					});
-				expect(recordIn(w, S2, "two-v1").provenance).toBe(null);
+				expect(recordIn(w, S2, "two-v1").decision).toBe("ask");
 			},
 			TIMEOUT,
 		);
@@ -698,7 +707,9 @@ describe("an answer that says no", () => {
 				reason,
 			});
 			expect(record(w, "dir")).toMatchObject({ decision: "ask", reason });
-			answered(w.dir, "window", own, "Accept");
+			const { question } = recordAcceptance(sliceOf(w), "HEAD", w.dir);
+			const asked = JSON.stringify({ questions: [question] });
+			answered(w.dir, "window", asked, "1. Accept");
 			const yes = recordAcceptance(sliceOf(w), "HEAD", w.dir);
 			expect(yes.record.provenance).not.toBe(null);
 		},

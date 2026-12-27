@@ -178,7 +178,17 @@ is reported, never dropped. Name a new draft in the closing message.
 
 ## Slice Acceptance
 
-`odin accept <slice-file> --commit <sha> [--check] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command in `run`, or in `settled_by` the place, from 0, of the one whose command makes it too), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0) and records nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. With or without `--check`, a question too long for the dialog is shortened and its whole list written to `<git-common-dir>/odin/unproven/`; exit 2 says what to repair when that cannot be written. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
+`odin accept <slice-file> --commit <sha> [--check [<slice-file>]...] [--evidence <path:line>] [--unproven "<why>"]` records that the developer accepted a built slice at that commit, right after the human checkpoint (`briefs-and-approvals.md`, **Slice Candidate Acceptance**): exit 0 `recorded`, exit 1 `refused` (no approval of the slice's contract holds, its `build_branch` is no local branch that holds the commit, or the proof record lacks a passing preflight or a proven red or pin: `data.owed` names each with its command in `run`, or in `settled_by` the place, from 0, of the one whose command makes it too; or the developer gave no yes to Odin's question for this slice at this commit: `data.question` is that question), exit 2 broken, or a proof record that cannot be read. `--check` gives the same answer before the question (`ready`, exit 0, with the question in `data.question`) and records nothing; with several slice files it prints one question for all of them. Ask it as it is given (`briefs-and-approvals.md`, **The Question That Records**): a yes to anything else records nothing. `--unproven` is for a proof that cannot be made here, a red whose test is right to pass without the slice's code and cannot be written to fail there, or one whose test cannot pass on this computer (it needs a database or service that is not here): it prints the question that lets the developer accept without it, and records only on that answer. With or without `--check`, a question too long for the dialog is shortened and its whole list written to `<git-common-dir>/odin/unproven/`; exit 2 says what to repair when that cannot be written. `--evidence` is only for an acceptance given before records existed: it names the written line that shows it. `odin status` then shows each slice as `accepted`, `awaiting`, `void` or `broken`, or with no acceptance state when there is none to show; a `broken` one makes `data.next` a `reconcile`. `odin status --resolve` matches the current branch against each feature's `intent.md` and its slices' `build_branch`.
+
+What an accepted slice stands without is said by `odin status` (in its `slices:` line), by
+`odin next` once the slices are done (`accepted: <slice> ...`): `without proof of <what>:
+<why>` from the acceptance record, or `with <n> proofs not on record: <what>` when the gate
+of `odin accept` misses them in the proof record, as for an old acceptance whose test was
+never seen failing. The Evidence Card has only how many and their names, never the reason,
+since it is public. Tell it; never ask the developer about that acceptance again, and do not
+try to prove it afterwards (`/odin:validate` alone tries a `without proof of` gap once more).
+The first call after an update may take seconds for each slice
+accepted before the record kept this; the answer is then kept in the git folder.
 
 ## Proof Record
 
@@ -507,14 +517,14 @@ that worktree: it is answered there, or, only when that window is gone, its mark
 the line names, is deleted. When a branch was renamed and its feature is not merged yet,
 `odin run` and the list print one line with the command that gives the branch its old name
 again: it stops nothing, so tell the developer and go on.
-An answer counts for 15 minutes: after a longer wait, a usage limit included, ask the
+An answer to a decision of `odin run` counts for 15 minutes: after a longer wait, a usage limit included, ask the
 developer again before you record an approval or an acceptance. It also counts only for
 the contract text, or the commit, that it was asked about. When `odin approve record` says
 that the contract changed after the answer, or `odin accept` that the commit is not one the
 answer was about, nothing was recorded: start `odin run` again and ask what it asks then.
 Do the same after any other answer to a decision than the yes, such as "Request changes":
-both commands refuse until a newer yes, given to `odin run` or in a session's own panel
-with the label `Approve` or `Accept` (`briefs-and-approvals.md`).
+both commands refuse until a newer yes, given to `odin run` or to the question that they
+print (`briefs-and-approvals.md`, **The Question That Records**).
 When a kept answer takes the place of an earlier one, the call says so: tell the developer.
 
 A question that the project gives to its tech lead is no work
@@ -661,6 +671,16 @@ and exits 0 with `verdict: uncertain` and `data.state: nothing-to-mutate`, which
 a pass. `mutmut` selects mutants by name rather than by file, so it cannot be scoped
 with `{files}` directly: point `mutation.command` at a project script that takes
 `{files}` and names their mutants.
+
+Once no more fixes are due, `odin next` names in a `mutation:` diagnostic the production
+files of the feature that no recorded run judged as they are now, as after a fix round, with
+the command to run. It is no step and no question: run it before validation ends. A project
+with no `mutation.command` and no recorded run of a mutation tool hears nothing. A run
+counts for the files that its words name. When they name none, the diagnostic says that it
+cannot tell what was judged: read that run's report, and do not repeat it. When a run did not
+count, it says why (uncommitted changes, `HEAD` moved): settle that before the next one. A
+run that ended with an error is named too: read its report, since surviving mutants and a
+broken tool can end alike.
 
 While it waits it prints who runs (label, folder, since when) to stderr, again every
 minute. That is waiting, not a hang: do not stop it and do not start the command without

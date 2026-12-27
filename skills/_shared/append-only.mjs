@@ -17,7 +17,7 @@
 //
 // Prints `append-only: keep` and exits 0, or `append-only: reopen` plus one line per
 // offending change and exits 1. A missing approved copy is a reopen, never a keep.
-// Importable: appendOnlyProblems, linesByApproval, stillStands.
+// Importable: appendOnlyProblems, linesByApproval, withoutBookkeeping, stillStands.
 // A broken call (usage, an unreadable artifact, git failing to run or to diff) prints
 // `append-only: broken: <detail>` on stderr and exits 2, never a result.
 
@@ -138,6 +138,15 @@ export const linesByApproval = (text) => {
 };
 
 const keyOf = (line) => line.match(/^([A-Za-z0-9_-]+):/)?.[1];
+
+/** A document's `text` without the bookkeeping of its frontmatter, such as its stamp. */
+export const withoutBookkeeping = (text) => {
+	const lines = text.replace(/\r\n/g, "\n").split("\n");
+	const end = frontmatterEnd(lines);
+	return lines
+		.filter((line, i) => i > end || !BOOKKEEPING_KEYS.has(keyOf(line)))
+		.join("\n");
+};
 
 /** The hunks of a zero-context diff as `{ oldStart, oldCount, newStart, newCount }`. */
 const parseHunks = (diff) =>

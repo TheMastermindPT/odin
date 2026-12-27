@@ -16,7 +16,6 @@ import {
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { provenanceFor } from "../skills/_shared/approval.mjs";
 import { cycleShardId } from "../skills/_shared/cycles.mjs";
 import { toEnvelope } from "../src/contract.ts";
@@ -33,6 +32,11 @@ import {
 	withRunner,
 	world,
 } from "./helpers/next-fixtures.mjs";
+import {
+	approvalOf,
+	forgetAnswers,
+	recordAcceptance,
+} from "./helpers/said-yes.mjs";
 import { commonDirOf, git, gitDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -572,16 +576,9 @@ describe("a file of another window stays its own, whatever led to the new sessio
 });
 
 describe("the answer says how a step goes on, and nothing else", () => {
-	const APPROVAL = {
-		question: "Approve the contract?",
-		header: "Contract",
-		multiSelect: false,
-		options: [{ label: "Approve" }, { label: "Change" }],
-	};
+	const intentOf = (w) => `${w.main}/.odin/artifacts/features/alpha/intent.md`;
 	const proofIn = (w, dir, kind = "approve") =>
-		provenanceFor(`${w.main}/.odin/artifacts/features/alpha/intent.md`, dir, {
-			kind,
-		}).provenance;
+		provenanceFor(intentOf(w), dir, { kind }).provenance;
 
 	it(
 		"it proves no approval and no acceptance, before and after it is kept, and refuses no genuine one",
@@ -597,18 +594,20 @@ describe("the answer says how a step goes on, and nothing else", () => {
 						expect(proofIn(w, dir, kind), `${label} ${kind}`).toBe(null);
 				}
 				// An approval in the same panel is the developer's own.
-				answerInWindow(dir, [APPROVAL, ...questions], "Approve", GO_ON);
-				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");
+				const own = approvalOf(intentOf(w));
+				answerInWindow(dir, [own, ...questions], "1. Approve", GO_ON);
+				expect(proofIn(w, dir)?.questions[0].answer).toBe("1. Approve");
+				forgetAnswers(dir);
+				rmSync(join(gitDirOf(dir), "odin", "last-answer.json"));
 			}
-			rmSync(join(gitDirOf(w.dir), "odin", "last-answer.json"));
 			pick(w, stop, GO_ON);
 			for (const dir of [w.main, w.dir])
 				for (const kind of ["approve", "accept"])
 					expect(proofIn(w, dir, kind)).toBe(null);
 			// One given after it counts as always.
 			for (const dir of [w.main, w.dir]) {
-				answerInWindow(dir, [APPROVAL], "Approve");
-				expect(proofIn(w, dir)?.questions[0].answer).toBe("Approve");
+				answerInWindow(dir, [approvalOf(intentOf(w))], "1. Approve");
+				expect(proofIn(w, dir)?.questions[0].answer).toBe("1. Approve");
 			}
 		},
 		TIMEOUT,

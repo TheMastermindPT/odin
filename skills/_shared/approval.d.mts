@@ -1,5 +1,7 @@
 // Types of approval.mjs, for src/ and the TypeScript tests (allowJs is off).
 
+import type { Asked, Question } from "./bound-question.mjs";
+
 /** One question of the latest human answer: its header, the sha256 of its text and
     the picked option label (`other` for free text, null when unanswered). */
 export type AnsweredQuestion = {
@@ -36,6 +38,8 @@ export type ApprovalResult = { readonly warnings: readonly string[] } & (
 			readonly decision: "ask";
 			readonly reason: string;
 			readonly changes: readonly string[];
+			/** What to ask the developer; null when asking changes nothing. */
+			readonly question: Question | null;
 	  }
 	| { readonly decision: "invalid"; readonly errors: readonly string[] }
 );
@@ -45,11 +49,28 @@ export declare const checkApproval: (
 	root?: string,
 	slices?: readonly string[],
 ) => ApprovalResult;
+/** checkApproval of each, and the one question for all that wait for the developer. */
+export declare const checkApprovals: (
+	artifacts: readonly string[],
+	root?: string,
+	slices?: readonly string[],
+	options?: { readonly isBuild?: boolean },
+) => {
+	readonly results: readonly ApprovalResult[];
+	readonly question: Question | null;
+};
+/** The question to ask of `asked`, kept where its answer is looked for. */
+export declare const printedFor: (
+	artifact: string,
+	root: string,
+	asked: Asked,
+) => Question;
 export declare const recordApproval: (
 	artifact: string,
 	slices?: readonly string[],
 	root?: string,
-	clock?: {
+	options?: {
+		readonly isBuild?: boolean;
 		readonly now?: number;
 		readonly windowMs?: number;
 	},

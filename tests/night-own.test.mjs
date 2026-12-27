@@ -13,7 +13,7 @@ import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
 import { stateFile } from "../skills/_shared/night.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
-import { answer, recordsIn } from "./helpers/accept-fixtures.mjs";
+import { answer, recordsIn, yesTo } from "./helpers/accept-fixtures.mjs";
 import {
 	odin,
 	passedAt,
@@ -22,6 +22,7 @@ import {
 	world,
 } from "./helpers/next-fixtures.mjs";
 import { nightOff, nightOn } from "./helpers/run-window.mjs";
+import { answerTo } from "./helpers/said-yes.mjs";
 import {
 	commonDirOf,
 	gitDirOf,
@@ -105,6 +106,10 @@ describe("a session of odin run at night records no yes", () => {
 		[
 			"on an Accept to another question",
 			(w) => answer(w.dir, "Accept the colour?", "Accept"),
+		],
+		[
+			"on an answer of a window that names just this, which odin run did not keep",
+			(w) => yesTo(w.dir, w.Y),
 		],
 		[
 			"on a yes that was kept for another slice",
@@ -202,13 +207,13 @@ describe("a yes of the developer is recorded", () => {
 	);
 
 	it(
-		"by day, on the answer to the session's own question, as ever",
+		"by day, on the answer to the question that Odin prints",
 		() => {
 			const w = proven();
 			nightOff(w.dir);
-			answer(w.dir, "Approve s2?", "Approve");
+			answerTo(w.dir, approve(w).envelope.data.question, "1. Approve");
 			expect(approve(w).envelope.data.decision).toBe("recorded");
-			answer(w.dir, "Accept s1?", "Accept");
+			yesTo(w.dir, w.Y);
 			expect(accept(w).envelope.data.decision).toBe("recorded");
 		},
 		TIMEOUT,

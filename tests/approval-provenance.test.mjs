@@ -1,8 +1,9 @@
 // tests/approval-provenance.test.mjs — W3c Slice 1 (provenance), item P3: the cycle hook
 // keeps the latest human answer of a worktree at `<git-dir>/odin/last-answer.json`
 // (option labels and question hashes, never question or free text), and `approval.mjs
-// record` writes it into the approved copy's sidecar as `provenance` only when it is
-// from this worktree and fresh, else `provenance: null` with why. Seams: the hook process
+// record` writes it into the approved copy's sidecar as `provenance` only when it is fresh
+// and to a question that names the file, else nothing is recorded and it says why; outside
+// git, where no hook keeps an answer, `provenance: null`. Seams: the hook process
 // with the event JSON on stdin, recordApproval / inspectApproval in-process (clock and
 // window injected), and `odin approve` through bin/odin with its --schema.
 
@@ -28,13 +29,15 @@ import { realPath, realPosix } from "../skills/_shared/real-path.mjs";
 import { git, initRepo } from "./helpers/git-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import { runOdin } from "./helpers/odin.ts";
+import { answerTo } from "./helpers/said-yes.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const HOOK = join(ROOT, "hooks", "record-cycle-event.mjs");
 const TEST_TIMEOUT = scaled(60_000);
 const MINUTE = 60_000;
-const NO_ANSWER = "no human answer in the last 15 min in this worktree";
+const NO_ANSWER =
+	/^no answer of the developer to a question of Odin's is a yes to this file/;
 
 const TMP = realPath(mkdtempSync(join(tmpdir(), "odin-w3c-p3-"))).replaceAll(
 	"\\",
@@ -126,20 +129,24 @@ const RECORDED_QUESTIONS = [
 	{ header: null, question_sha256: sha("Secret C?"), answer: null },
 ];
 
-/** A last-answer file at `at` (ms) for `worktree`, written as the hook writes it. */
-const putAnswer = (dir, { at, worktree = realPosix(dir) }) => {
-	const file = lastAnswerOf(dir);
-	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(
-		file,
-		JSON.stringify({
-			at: new Date(at).toISOString(),
-			session_id: "s-old",
-			worktree,
-			questions: RECORDED_QUESTIONS,
-		}),
-	);
-	return file;
+/** The question that Odin prints for the briefs `names` of `home`. */
+const questionFor = (home, names) =>
+	approval.checkApprovals(
+		names.map((name) => putBrief(home, name)),
+		home,
+	).question;
+
+/** The developer's yes at `at` (ms) in the window at `dir` to the briefs `names` of `home`. */
+const putAnswer = (dir, { names, home = dir, ...given }) =>
+	answerTo(dir, questionFor(home, names), "1. Approve", given);
+
+/** The same yes as the hook gets it. */
+const saidYes = (cwd, ...names) => {
+	const asked = questionFor(cwd, names);
+	return {
+		...answered(cwd, { answers: { [asked.question]: "1. Approve" } }),
+		tool_input: { questions: [asked] },
+	};
 };
 
 const record = (path, options) =>
@@ -210,26 +217,22 @@ describe("W3c P3: the hook keeps the latest human answer of the worktree", () =>
 
 describe("W3c P3: approval records where the approval came from", () => {
 	it(
-		"from a linked worktree whose .odin/ lives in the main checkout, the worker's own answer counts, never the main checkout's",
+		"from a linked worktree whose .odin/ lives in the main checkout, an answer to this file counts from either window, and one to another file from none",
 		() => {
 			const main = repoOn("main");
 			const wt = `${TMP}/wt${count++}`;
 			git(main, "worktree", "add", "-q", "-b", "feat/w", wt);
-			const brief = putBrief(main, "shared");
 			const now = Date.now();
-			putAnswer(main, { at: now - MINUTE });
-			const fromMain = { now, windowMs: 15 * MINUTE };
-			// The worker never answered: the main checkout's answer is not theirs.
-			expect(approval.recordApproval(brief, [], wt, fromMain)).toMatchObject({
-				provenance: null,
-				provenanceNote: NO_ANSWER,
-			});
-			// The worker answered in its own worktree: that answer is recorded.
-			putAnswer(wt, { at: now - 2 * MINUTE });
-			expect(
-				approval.recordApproval(putBrief(main, "shared2"), [], wt, fromMain)
-					.provenance,
-			).toMatchObject({ asked_at: new Date(now - 2 * MINUTE).toISOString() });
+			const clock = { now, windowMs: 15 * MINUTE };
+			const askedAt = (name) =>
+				approval.recordApproval(putBrief(main, name), [], wt, clock).provenance
+					?.asked_at;
+			putAnswer(main, { at: now - MINUTE, names: ["shared"] });
+			expect(askedAt("shared")).toBe(new Date(now - MINUTE).toISOString());
+			expect(askedAt("shared2")).toBeUndefined();
+			const names = ["shared2"];
+			putAnswer(wt, { at: now - 2 * MINUTE, names, home: main });
+			expect(askedAt("shared2")).toBe(new Date(now - 2 * MINUTE).toISOString());
 		},
 		TEST_TIMEOUT,
 	);
@@ -238,13 +241,13 @@ describe("W3c P3: approval records where the approval came from", () => {
 		"a fresh answer in this worktree is recorded, twice in a row, and kept on disk",
 		() => {
 			const repo = repoOn();
-			runHook(answered(repo, ANSWERS));
+			runHook(saidYes(repo, "brief", "other"));
 			const last = JSON.parse(readFileSync(lastAnswerOf(repo), "utf-8"));
 			const first = record(putBrief(repo));
 			const expected = {
 				asked_at: last.at,
 				session_id: "s-p3",
-				questions: RECORDED_QUESTIONS,
+				questions: last.questions,
 			};
 			expect(first).toMatchObject({
 				decision: "recorded",
@@ -264,45 +267,37 @@ describe("W3c P3: approval records where the approval came from", () => {
 	);
 
 	it(
-		"a stale, a future or another worktree's answer is no provenance, with why",
+		"on an answer of two days ago or of the future nothing is recorded, and the question is given",
 		() => {
 			const repo = repoOn();
 			const now = Date.parse("2026-11-27T12:00:00.000Z");
-			for (const [label, answer, options] of [
-				["stale", { at: now - 16 * MINUTE }, { now }],
-				["future", { at: now + 6000 }, { now }],
-				["elsewhere", { at: now, worktree: `${TMP}/elsewhere` }, { now }],
-				// An answer given from inside .git or a bare repository names no worktree.
-				["no worktree", { at: now, worktree: null }, { now }],
-				["narrow window", { at: now - 2 * MINUTE }, { now, windowMs: MINUTE }],
+			const DAY = 24 * 60 * MINUTE;
+			for (const [label, at] of [
+				["none", null],
+				["stale", now - DAY - MINUTE],
+				["future", now + 6000],
 			]) {
-				putAnswer(repo, answer);
-				const res = record(putBrief(repo, label.replace(" ", "-")), options);
-				expect(res.provenance, label).toBeNull();
-				// This worktree's own old answer is told, with the way on.
-				const late = `; the last one was given at ${new Date(answer.at).toISOString()}, too long ago to count: ask the developer again, then record it again`;
-				const note =
-					{
-						stale: `${NO_ANSWER}${late}`,
-						"narrow window": `no human answer in the last 1 min in this worktree${late}`,
-					}[label] ?? NO_ANSWER;
-				expect(res.provenanceNote, label).toBe(note);
-				expect(sidecarOf(res.copy), label).toMatchObject({
-					provenance: null,
-					provenance_note: note,
+				if (at !== null) putAnswer(repo, { at, names: ["brief"] });
+				const res = record(putBrief(repo), { now });
+				expect(res, label).toMatchObject({
+					decision: "ask",
+					reason: expect.stringMatching(NO_ANSWER),
+					question: { header: expect.stringMatching(/^[0-9a-f]{8}\.q$/) },
 				});
+				expect(readdirSync(join(repo, ".odin")), label).toEqual(["artifacts"]);
 			}
-			// Edges: 5 s ahead (a clock a little apart) and exactly 15 min old still hold.
-			for (const at of [now + 5000, now - 15 * MINUTE]) {
-				putAnswer(repo, { at });
-				const res = record(putBrief(repo, `edge-${count++}`), { now });
+			// Edges: 5 s ahead (a clock a little apart) and exactly a day old still hold. It
+			// does not matter from which folder it was given.
+			for (const [at, worktree] of [
+				[now - DAY, `${TMP}/elsewhere`],
+				[now, null],
+				[now + 5000, undefined],
+			]) {
+				const name = `edge-${count++}`;
+				putAnswer(repo, { at, worktree, names: [name] });
+				const res = record(putBrief(repo, name), { now });
 				expect(res.provenance?.asked_at).toBe(new Date(at).toISOString());
 			}
-			// No answer file at all.
-			rmSync(lastAnswerOf(repo));
-			expect(record(putBrief(repo, "none"), { now }).provenanceNote).toBe(
-				NO_ANSWER,
-			);
 		},
 		TEST_TIMEOUT,
 	);
@@ -330,10 +325,9 @@ describe("W3c P3: approval records where the approval came from", () => {
 				rmSync(file, { recursive: true, force: true });
 				put();
 				const res = record(putBrief(repo, label));
-				expect(res.decision, label).toBe("recorded");
-				expect(res.provenance, label).toBeNull();
-				expect(res.provenanceNote, label).toContain(file);
-				expect(res.provenanceNote, label).toContain(words);
+				expect(res, label).toMatchObject({ decision: "ask", question: null });
+				expect(res.reason, label).toContain(file);
+				expect(res.reason, label).toContain(words);
 			}
 
 			const plain = `${TMP}/plain${count++}`;
@@ -357,6 +351,7 @@ describe("W3c P3: approval records where the approval came from", () => {
 		() => {
 			const repo = repoOn();
 			const path = putBrief(repo);
+			putAnswer(repo, { at: Date.now(), names: ["brief"] });
 			const res = record(path);
 			const sidecar = res.copy.replace(/\.md$/, ".json");
 			const {
@@ -376,24 +371,28 @@ describe("W3c P3: approval records where the approval came from", () => {
 	);
 
 	it(
-		"odin approve record surfaces provenance and its note, valid against --schema",
+		"odin approve record surfaces the refusal with its question, and the provenance, valid against --schema",
 		() => {
 			const repo = repoOn();
 			const schema = runOdin(["approve", "--schema"], repo).json();
+			runHook(answered(repo, ANSWERS));
 			const none = runOdin(["approve", "record", putBrief(repo)], repo).json();
 			expect(none.data).toMatchObject({
-				decision: "recorded",
-				provenance: null,
-				provenance_note: NO_ANSWER,
+				decision: "ask",
+				reason: expect.stringMatching(NO_ANSWER),
+				question: { options: [{ label: "1. Approve" }, {}] },
 			});
-			runHook(answered(repo, ANSWERS));
+			runHook(saidYes(repo, "fresh"));
 			const fresh = runOdin(
 				["approve", "record", putBrief(repo, "fresh")],
 				repo,
 			).json();
 			expect(fresh.data).toMatchObject({
 				decision: "recorded",
-				provenance: { session_id: "s-p3", questions: RECORDED_QUESTIONS },
+				provenance: {
+					session_id: "s-p3",
+					questions: [{ answer: "1. Approve" }],
+				},
 				provenance_note: null,
 			});
 			for (const env of [none, fresh])

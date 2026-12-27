@@ -13,12 +13,11 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { gitStateAt, suiteRunsFile } from "../skills/_shared/suite-runs.mjs";
 import { suiteRun } from "../src/run-suite.ts";
-import { answer } from "./helpers/accept-fixtures.mjs";
+import { acceptYes, answer } from "./helpers/accept-fixtures.mjs";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -36,6 +35,7 @@ import {
 	validation,
 } from "./helpers/next-fixtures.mjs";
 import { run } from "./helpers/run-window.mjs";
+import { recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, ignoredOdinRepo, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -166,7 +166,7 @@ const record = (dir) => {
 };
 
 const accept = (dir, slice, sha) =>
-	odin(dir, ["accept", slice, "--commit", sha]).envelope;
+	acceptYes(dir, slice, "--commit", sha).envelope;
 
 describe("a merge of the target solved by hand", () => {
 	it.each([
