@@ -4,8 +4,11 @@
 // what that question covered; a no is never lost; and nobody is asked twice for one thing.
 // The real cycle hook keeps each answer.
 
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { recordAcceptance } from "../skills/_shared/acceptance.mjs";
 import { recordApproval } from "../skills/_shared/approval.mjs";
@@ -28,6 +31,9 @@ import { answered, nightOn } from "./helpers/run-window.mjs";
 import { commonDirOf, git, gitDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
+const HOOK = fileURLToPath(
+	new URL("../hooks/record-cycle-event.mjs", import.meta.url),
+);
 const TIMEOUT = scaled(120_000);
 const { temp, clean } = temps("odin-bound-answer-");
 beforeEach(() => vi.stubEnv("ODIN_RUN", undefined));
@@ -69,6 +75,26 @@ const ownPanel = (question, ...labels) =>
 /** The panel that asks what Odin printed, changed as `change` says. */
 const panelOf = (question, change = (one) => one) =>
 	JSON.stringify({ questions: [change(question)] });
+
+/** The cycle hook of window `i` gets the answer `label` to `asked`, without waiting for the
+    hooks of other windows. */
+const answeredNow = async (cwd, i, asked, label) => {
+	const child = spawn(process.execPath, [HOOK], {
+		stdio: ["pipe", "ignore", "ignore"],
+	});
+	child.stdin.end(
+		JSON.stringify({
+			hook_event_name: "PostToolUse",
+			tool_name: "AskUserQuestion",
+			tool_use_id: `toolu_${i}`,
+			session_id: `window-${i}`,
+			cwd,
+			tool_input: { questions: [asked] },
+			tool_response: { answers: { [asked.question]: label } },
+		}),
+	);
+	expect(await once(child, "exit")).toEqual([0, null]);
+};
 
 const acceptS1 = (w, ...more) => accept(w.dir, S1, "--commit", w.Y, ...more);
 const approveS2 = (w, ...more) =>
@@ -365,6 +391,29 @@ describe("a no is never lost", () => {
 			refused(w, acceptS1(w));
 			answered(w.dir, "window", panelOf(question), "1. Accept");
 			expect(isRecorded(acceptS1(w))).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"windows that answer at the same moment lose none of their answers",
+		async () => {
+			const w = proven();
+			const s1 = saidYes(w);
+			const s2 = refused(w, approveS2(w));
+			const other = JSON.parse(ownPanel("Which?", "Old")).questions[0];
+			const given = [
+				[s1, "2. Request changes"],
+				[s2, "2. Request changes"],
+				...Array.from({ length: 6 }, () => [other, "Old"]),
+			];
+			await Promise.all(
+				given.map(([asked, label], i) => answeredNow(w.dir, i, asked, label)),
+			);
+			const folder = `${commonDirOf(w.main)}/odin/answers`;
+			expect(readdirSync(folder)).toHaveLength(3);
+			expect(refused(w, acceptS1(w))).toBe(null);
+			expect(refused(w, approveS2(w))).toBe(null);
 		},
 		TIMEOUT,
 	);
