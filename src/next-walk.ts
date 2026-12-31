@@ -267,7 +267,7 @@ class FeatureWalk {
 			);
 		// The earlier slice may be accepted at a commit that holds this one too: the
 		// combined one, or a fix.
-		if (prev !== null && this.gate.isBuilt(slice, prev))
+		if (prev !== null && this.gate.holdsWork(slice, prev))
 			return this.workBase(slice, candidate);
 		if (prev !== null)
 			return this.gate.startAfter(slice, {

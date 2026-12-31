@@ -45,6 +45,7 @@ import {
 	parseTestContract,
 } from "../skills/_shared/test-contract.mjs";
 import { fixRoundsIn, writeSetAt } from "./acceptance-fixes.ts";
+import { kept } from "./acceptance-history.ts";
 import { integrationBase } from "./call-context.ts";
 import { workBefore } from "./fix-base.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
@@ -55,6 +56,7 @@ import type { Rev } from "./packet-types.ts";
 import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { PASSED } from "./slice-passed.ts";
 import {
+	branchTrailers,
 	hasOwnTrailer,
 	type SliceWork,
 	sliceWork,
@@ -138,6 +140,7 @@ export class SliceGate {
 	readonly r: NextReads;
 	readonly feature: Judged;
 	readonly contracts: readonly Contract[];
+	readonly trailers = new Map<Rev, readonly string[]>();
 
 	constructor(r: NextReads, feature: Judged) {
 		this.r = r;
@@ -201,6 +204,18 @@ export class SliceGate {
 	/** True when a preflight of the slice ran at `commit` or before it. */
 	isBuilt(slice: JudgedSlice, commit: Rev): boolean {
 		return this.ownRan(slice).some((p) => this.r.reaches(p.commit, commit));
+	}
+
+	/** isBuilt, or with no such preflight: the slice was accepted at `commit` or before it, or
+	    a commit up to there has its trailer. The trailers are read once for a commit. */
+	holdsWork(slice: JudgedSlice, commit: Rev): boolean {
+		if (this.isBuilt(slice, commit)) return true;
+		const accepted = slice.acceptance?.commit ?? null;
+		if (accepted !== null && this.r.reaches(accepted, commit)) return true;
+		const { names } = this.workOf(slice);
+		return kept(this.trailers, commit, () =>
+			branchTrailers(this.r.root, commit),
+		).some((value) => names.includes(value));
 	}
 
 	/** What next-parts.ts firstBase asks of a first slice at `commit`; `id` is the contract
@@ -268,30 +283,52 @@ export class SliceGate {
 
 	/** The commit the work before slice `i` ended at, seen from `commit`, or "". One the
 	    earlier slice was accepted again at may hold work of slice `i` too: then an older
-	    one counts. */
+	    one counts. When each of them does, slice `i` was built first: then it starts where
+	    its own preflight did, else after the slice before that one, else at the target. */
 	before(i: Index, commit: Rev): Rev {
+		const own = this.feature.slices[i] as JudgedSlice;
+		return i === 0
+			? (firstBefore(this.r.root, commit) ?? this.ranOn(own, commit) ?? "")
+			: this.beforeFrom(i, i - 1, commit);
+	}
+
+	/** before for slice `i`, told by slice `j` and those before it. */
+	beforeFrom(i: Index, j: Index, commit: Rev): Rev {
 		const { slices } = this.feature;
 		const own = slices[i] as JudgedSlice;
-		const earlier = slices[i - 1];
-		if (earlier === undefined)
-			return firstBefore(this.r.root, commit) ?? this.ranOn(own, commit) ?? "";
+		const earlier = slices[j];
+		if (earlier === undefined) return firstBefore(this.r.root, commit) ?? "";
+		const isOnWay = this.onWayTo(commit);
 		const isEnd = (sha: Rev | null): sha is Rev =>
-			sha !== null &&
-			sha !== commit &&
-			this.r.reaches(sha, commit) &&
-			!this.isBuilt(own, sha);
-		const end = [
+			isOnWay(sha) && !this.holdsWork(own, sha);
+		const ends = [
 			earlier.acceptance?.commit ?? null,
 			...this.ownRan(earlier).map((p) => p.commit),
-		].find(isEnd);
-		if (end === undefined) return "";
+		];
+		const base = ends.find(isEnd);
+		if (base !== undefined) return this.startPast(i, base, commit);
+		if (!ends.some(isOnWay)) return "";
+		const ran = this.ranOn(own, commit);
+		return isEnd(ran) ? ran : this.beforeFrom(i, j - 1, commit);
+	}
+
+	/** Tells whether a commit is before `commit` in its history. */
+	onWayTo(commit: Rev) {
+		return (sha: Rev | null): sha is Rev =>
+			sha !== null && sha !== commit && this.r.reaches(sha, commit);
+	}
+
+	/** Where slice `i` starts after `base`, a commit without work of it. Only fixes and
+	    records are stepped over from there. */
+	startPast(i: Index, base: Rev, commit: Rev): Rev {
+		const { slices } = this.feature;
+		const own = slices[i] as JudgedSlice;
 		const { accepted, isAllStood } = workBefore(slices, i);
-		return this.startAfter(own, {
-			base: end,
-			candidate: commit,
-			accepted: accepted.filter(isEnd),
-			isAllStood,
-		});
+		const onWay = accepted
+			.filter(this.onWayTo(commit))
+			.filter((sha) => !this.isBuilt(own, sha));
+		const start = { base, candidate: commit, accepted: onWay, isAllStood };
+		return this.startAfter(own, start);
 	}
 
 	/** Where the work of the slice in `file` after `start.base` starts (slice-start.ts). */

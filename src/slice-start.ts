@@ -10,7 +10,7 @@
 // file its contracts name; and when they name none, nothing tells, so every commit that is
 // no record of Odin's own (record-commits.ts) counts as the slice's.
 //
-// Importable: startAfter, sliceWork, hasOwnTrailer, SliceWork.
+// Importable: startAfter, sliceWork, hasOwnTrailer, branchTrailers, SliceWork.
 
 import { basename } from "node:path";
 import {
@@ -88,10 +88,13 @@ export const hasOwnTrailer =
 			work.names.includes(value),
 		);
 
+/** The `Odin-Slice:` trailers of the commits up to `tip` that the target does not hold. */
+export const branchTrailers = (root: AbsPath, tip: Rev): string[] =>
+	trailersIn(root, [tip, "--not", ...integrationRefs(root)]);
+
 /** Tells whether a commit on the way to `tip` is the slice's own (see the header). */
 const ownCommits = (root: AbsPath, tip: Rev, work: SliceWork) => {
-	const branch = [tip, "--not", ...integrationRefs(root)];
-	const hasTrailers = trailersIn(root, branch).some((value) =>
+	const hasTrailers = branchTrailers(root, tip).some((value) =>
 		value.startsWith(work.prefix),
 	);
 	if (hasTrailers) return hasOwnTrailer(root, work);

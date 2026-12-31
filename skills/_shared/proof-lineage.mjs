@@ -32,6 +32,7 @@ import {
 	isRetirement,
 	proofLines,
 	renameReadings,
+	titleReadings,
 } from "./proof-lines.mjs";
 import { presence, testKey, textOf } from "./proof-state.mjs";
 import { liveTest, refusalText } from "./proof-step.mjs";
@@ -429,6 +430,24 @@ export const proofLineage = ({ order, views, ...call }) => {
 		);
 	};
 
+	/** The slice with a Touches line that names the test, though no line counts for its
+	    change: that lies outside the ranges the line is read in. Undefined with none. */
+	const unheardIn = ({ file, test }, names) => {
+		if (laterSlices().length === 0) return undefined;
+		const isAbout = (line) =>
+			proofLines(line, "Touches", names).some(
+				(p) =>
+					ctx.atHead(p).file === ctx.atHead({ file }).file &&
+					(p.text === undefined
+						? test === undefined
+						: titleReadings(p.text).includes(test)),
+			);
+		const read = new Set([artifact, ...laterSlices().map((l) => l.slice.path)]);
+		return slices.find(
+			({ path }) => read.has(path) && recordedTouches(path, root).some(isAbout),
+		)?.shown;
+	};
+
 	/** A diagnostic for each line that may have been meant for a test that stays lost: an
 	    approved retirement that names none of the earlier `tests`, and a later rename that
 	    is not followed. */
@@ -477,6 +496,7 @@ export const proofLineage = ({ order, views, ...call }) => {
 		isEvidenceOnly: (line) => own.written().evidenceOnly.has(line),
 		settleLost,
 		isAcknowledged,
+		unheardIn,
 		noteLost,
 		ownTests,
 	};
