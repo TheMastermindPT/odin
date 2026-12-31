@@ -4,9 +4,10 @@
 //
 // A fix commit carries a `Review: <review path>` trailer, its only marker; a review
 // path anywhere else in a message marks nothing, and a `Review:` value that is not a
-// review path is broken in both callers (it throws), never a quiet slice commit. The
-// evidence paragraphs a slice commit's message may carry start with one of LABELS
-// (S12/S13 commits use TDD:/Gates:, S14/S15 Red:/Green:).
+// review path is broken in both callers (it throws), never a quiet slice commit. Only the
+// review file of another tool, in a commit from before Odin that nobody can correct any
+// more, marks nothing (odin#123). The evidence paragraphs a slice commit's message may
+// carry start with one of LABELS (S12/S13 commits use TDD:/Gates:, S14/S15 Red:/Green:).
 //
 // Importable: LABELS, git, commitsIn, commitsSince, reviewOf, evidenceOf.
 
@@ -21,6 +22,16 @@ export const LABELS = Object.freeze([
 	"Evidence:",
 ]);
 const REVIEW_PATH = /^\.odin\/artifacts\/reviews\/[^\s]+\.md$/;
+
+/** True for a `Review:` value that names a Markdown file in the dot folder of another tool
+    (`.old-flow/evidence/review-1.md`). A folder that looks like a misspelt `.odin` (at most
+    one of its letters missing, and about as long) is none. */
+const isOfAnotherTool = (value) => {
+	const folder = /^\.([^\s/]+)\/\S+\.md$/.exec(value)?.[1].toLowerCase();
+	if (folder === undefined || folder === "odin") return false;
+	const missing = [..."odin"].filter((letter) => !folder.includes(letter));
+	return missing.length > 1 || folder.length > 6;
+};
 
 /** git's `{ status, out, err }` in `cwd` (English messages); throws when git
     could not run. */
@@ -46,13 +57,14 @@ const entryOf = (entry) => {
 	const reviews = trailers
 		.split("\n")
 		.map((value) => value.trim())
-		.filter(Boolean);
+		.filter((value) => value !== "" && !isOfAnotherTool(value));
 	return { sha, short, message: message.trim(), reviews };
 };
 
 /** `[{ sha, short, message, reviews }]` for the non-merge commits of `base..head`
     (head defaults to HEAD), oldest first, [] for an empty range; `reviews` holds the
-    values of the commit's `Review:` trailers, as git parses them. `options` are more
+    values of the commit's `Review:` trailers, as git parses them, without those of
+    another tool. `options` are more
     `git log` options. Throws when git fails. */
 export function commitsIn(cwd, base, head = "HEAD", options = []) {
 	const res = git(cwd, [
