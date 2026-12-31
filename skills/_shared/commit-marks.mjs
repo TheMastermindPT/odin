@@ -9,7 +9,7 @@
 // more, marks nothing (odin#123). The evidence paragraphs a slice commit's message may
 // carry start with one of LABELS (S12/S13 commits use TDD:/Gates:, S14/S15 Red:/Green:).
 //
-// Importable: LABELS, git, commitsIn, commitsSince, reviewOf, evidenceOf.
+// Importable: LABELS, isOfAnotherTool, git, commitsIn, commitsSince, reviewOf, evidenceOf.
 
 import { spawnSync } from "node:child_process";
 
@@ -26,7 +26,7 @@ const REVIEW_PATH = /^\.odin\/artifacts\/reviews\/[^\s]+\.md$/;
 /** True for a `Review:` value that names a Markdown file in the dot folder of another tool
     (`.old-flow/evidence/review-1.md`). A folder that looks like a misspelt `.odin` (at most
     one of its letters missing, and about as long) is none. */
-const isOfAnotherTool = (value) => {
+export const isOfAnotherTool = (value) => {
 	const folder = /^\.([^\s/]+)\/\S+\.md$/.exec(value)?.[1].toLowerCase();
 	if (folder === undefined || folder === "odin") return false;
 	const missing = [..."odin"].filter((letter) => !folder.includes(letter));
