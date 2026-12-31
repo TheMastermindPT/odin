@@ -18,12 +18,18 @@
 //   later  the ranges of slices accepted between --base and the candidate, never of one
 //          that --base already holds an acceptance of.
 //
+// A slice accepted between the two may have been built before one that was accepted first.
+// The commits it was built in are then ranges of its own, and the other one's range starts
+// after them. They are told by the `Odin-Slice:` trailers; where no commit has one of the
+// feature, by the preflights kept from before the slice was accepted.
+//
 // Importable: unfencedLines, isTouches, recordedTouches, sliceRanges, lineReader.
 
 import { readFileSync } from "node:fs";
-import { dirname, isAbsolute, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 import { isAncestor, preflightLogs } from "./acceptance.mjs";
 import { approvedRetirements } from "./approved-retirements.mjs";
+import { commitGraph } from "./commit-graph.mjs";
 import { parseFences } from "./fences.mjs";
 import { isRename, isRetirement } from "./proof-lines.mjs";
 import { openStep, textOf } from "./proof-state.mjs";
@@ -53,14 +59,57 @@ const loggedRange = (path) => {
 		: [];
 };
 
-/** isAncestor for one repository, each answer kept. */
-const ancestry = (root) => {
+/** isAncestor for one repository, each answer kept; `told(commit, tip)` is asked before
+    git, which costs a process. */
+const ancestry = (root, told) => {
 	const known = new Map();
 	return (commit, tip) => {
 		const key = `${commit} ${tip}`;
-		if (!known.has(key)) known.set(key, isAncestor(root, commit, tip));
+		if (!known.has(key))
+			known.set(key, told(commit, tip) ?? isAncestor(root, commit, tip));
 		return known.get(key);
 	};
+};
+
+/** The slice of `slices` whose work a commit is by its trailers, or undefined: they name
+    several, or a name that two slices share, such as the `fix1` of their fix rounds. */
+const ownerIn = (slices, feature) => {
+	const named = slices.flatMap((slice) =>
+		contractSections(readFileSync(slice.path, "utf-8"))
+			.flatMap(({ id }) => sliceNames(id, slice.path))
+			.map((name) => ({ slice, name: `${feature}${name}` })),
+	);
+	const ownerOf = (name) => {
+		const owners = new Set(
+			named.filter((n) => n.name === name).map((n) => n.slice),
+		);
+		return owners.size === 1 ? [...owners][0] : undefined;
+	};
+	return (commit) => {
+		const owners = new Set(commit.slices.map(ownerOf));
+		return owners.size === 1 ? [...owners][0] : undefined;
+	};
+};
+
+/** The runs of commits that are one slice's by their trailers: `[{ slice, base,
+    candidate }]`, or null when no trailer names the feature. A merge is in none. */
+const markedRuns = (commits, slices) => {
+	const feature = `${basename(dirname(dirname(slices[0].path)))}/`;
+	const names = commits.flatMap((c) => c.slices);
+	if (!names.some((name) => name.startsWith(feature))) return null;
+	const ownerOf = ownerIn(slices, feature);
+	const runs = new Map();
+	for (const commit of commits.filter((c) => c.parents.length === 1)) {
+		const slice = ownerOf(commit);
+		if (slice === undefined) continue;
+		const { sha, parents } = commit;
+		const before = runs.get(parents[0]);
+		const isNext = before?.slice === slice;
+		if (isNext) runs.delete(parents[0]);
+		const base = isNext ? before.base : parents[0];
+		runs.set(sha, { slice, base, candidate: sha });
+	}
+	return [...runs.values()];
 };
 
 /** The nearest of `commits` strictly before `tip`, or null when none or several are. */
@@ -80,10 +129,12 @@ const nearest = (holds, commits, tip) => {
       past(slice)   its ranges the base holds;
       later()       `[{ slice, ranges }]`, the slices built between the two, as isLater(slice)
                     tells for one;
-      within(slice)    its ranges that end at an acceptance between the two;
+      within(slice)    its ranges that end at an acceptance between the two, and, with one,
+                       the runs of commits it was built in outside them;
       inOrder(items)   `items` by their `at` commit, an ancestor first. */
 export const sliceRanges = ({ root, slices, base, candidate }) => {
-	const holds = ancestry(root);
+	let graph;
+	const holds = ancestry(root, (...pair) => graph?.holds(...pair));
 	const logs = new Map();
 	const logged = ({ path }) => {
 		if (!logs.has(path))
@@ -100,15 +151,36 @@ export const sliceRanges = ({ root, slices, base, candidate }) => {
 		...new Set([...s.commits, ...logged(s).map((r) => r.candidate)]),
 	];
 	const ends = once(() => slices.flatMap(endsOf));
-	const endingAt = (slice, commit) => {
+	const endingAt = (slice, commit, more = []) => {
 		const own = logged(slice)
 			.filter((r) => r.candidate === commit)
 			.map((r) => r.base);
 		const since = holds(commit, base) ? [] : [base];
 		const start =
-			nearest(holds, [...ends(), ...own, ...since], commit) ?? own[0];
+			nearest(holds, [...ends(), ...own, ...since, ...more], commit) ?? own[0];
 		return start === undefined ? [] : [{ base: start, candidate: commit }];
 	};
+	const isIn = (range, commit) =>
+		holds(commit, range.candidate) && !holds(commit, range.base);
+	/** What the kept preflights of `slice` tell of its work. One at a commit another slice
+	    ended at, or from its own acceptance on, may hold the work of others, and so may one
+	    with a fix commit in it. */
+	const loggedRuns = (slice) => {
+		const others = slices.filter((s) => s !== slice).flatMap(endsOf);
+		return logged(slice)
+			.map((r) => r.candidate)
+			.filter((c) => isIn({ base, candidate }, c) && !others.includes(c))
+			.filter((c) => !slice.commits.some((at) => holds(at, c)))
+			.flatMap((c) => endingAt(slice, c))
+			.filter((r) => !graph.commits.some((c) => c.isFix && isIn(r, c.sha)))
+			.map((range) => ({ slice, ...range }));
+	};
+	/** The runs of commits the slices accepted in between were built in. */
+	const runs = once(() => {
+		graph = commitGraph(root, { base, candidate });
+		const all = markedRuns(graph.commits, slices) ?? slices.flatMap(loggedRuns);
+		return all.filter((run) => accepted(run.slice).length > 0);
+	});
 	const past = (slice) =>
 		endsOf(slice)
 			.filter((commit) => holds(commit, base))
@@ -117,8 +189,16 @@ export const sliceRanges = ({ root, slices, base, candidate }) => {
 		slice.commits.filter((c) => holds(c, candidate) && !holds(c, base));
 	const isLater = (slice) =>
 		accepted(slice).length > 0 && !slice.commits.some((c) => holds(c, base));
-	const within = (slice) =>
-		accepted(slice).flatMap((commit) => endingAt(slice, commit));
+	const within = (slice) => {
+		const at = accepted(slice);
+		if (at.length === 0) return [];
+		const own = runs().filter((run) => run.slice === slice);
+		const others = runs().filter((run) => run.slice !== slice);
+		const ends = others.map((run) => run.candidate);
+		const ranges = at.flatMap((commit) => endingAt(slice, commit, ends));
+		const missed = own.filter((r) => !ranges.some((o) => isIn(o, r.candidate)));
+		return [...missed, ...ranges];
+	};
 	const later = () =>
 		slices.filter(isLater).map((slice) => ({ slice, ranges: within(slice) }));
 	const inOrder = (items) => {

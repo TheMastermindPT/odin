@@ -374,7 +374,16 @@ const entryOf = (ctx, tracked, state) => {
 	return entry;
 };
 
-const findingOf = (ctx, entry) => {
+/** Why the touched `tracked` test is a finding: no line names it, or one does that was not
+    written for this change. */
+const unsaid = (ctx, { names, file, test }) => {
+	const shown = ctx.lineage.unheardIn({ file, test }, names);
+	return shown === undefined
+		? "no Touches line"
+		: `a Touches line in ${shown} names it, but the change is outside the commits that slice is known to be built in`;
+};
+
+const findingOf = (ctx, { tracked, entry }) => {
 	if (entry.state === "lost") {
 		const hint =
 			entry.test === undefined
@@ -384,7 +393,7 @@ const findingOf = (ctx, entry) => {
 	}
 	return entry.acknowledged
 		? null
-		: `earlier-proof-touched: ${describeTest(entry)} (no Touches line)`;
+		: `earlier-proof-touched: ${describeTest(entry)} (${unsaid(ctx, tracked)})`;
 };
 
 const unique = (tests) => {
@@ -442,15 +451,16 @@ export const earlierProofs = ({
 		entry: entryOf(ctx, item.tracked, afterLines(ctx, item)),
 	}));
 	// Unseen and not acknowledged is no finding: the run it owes settles it.
-	const entries = altered
-		.filter(({ isUnseen, entry }) => !isUnseen || entry.acknowledged)
-		.map(({ entry }) => entry);
+	const judged = altered.filter(
+		({ isUnseen, entry }) => !isUnseen || entry.acknowledged,
+	);
+	const entries = judged.map(({ entry }) => entry);
 	if (entries.some((e) => e.state === "lost"))
 		lineage.noteLost(ctx.tests.map(({ file, test }) => ({ file, test })));
 	return {
 		entries,
 		owed: altered.map((item) => owedRun(ctx, item)).filter(Boolean),
-		findings: entries.map((entry) => findingOf(ctx, entry)).filter(Boolean),
+		findings: judged.map((item) => findingOf(ctx, item)).filter(Boolean),
 		diagnostics: [...ctx.diagnostics],
 		acknowledged: entries.filter((e) => e.acknowledged).length,
 	};

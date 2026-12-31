@@ -18,6 +18,7 @@ import { checkApproval } from "../skills/_shared/approval.mjs";
 import { envelopeSchema } from "../src/contract.ts";
 import { statusCommand } from "../src/status.ts";
 import { validate } from "./helpers/json-schema.ts";
+import { odin } from "./helpers/next-fixtures.mjs";
 import { recordAcceptance, recordApproval } from "./helpers/said-yes.mjs";
 import {
 	docText,
@@ -469,6 +470,43 @@ describe("void: a deep-review fix commit came after it", () => {
 			expect(s1.state).toBe("broken");
 			expect(s1.reason).toContain("is not a review path (later)");
 			expect(next.action).toBe("reconcile");
+		},
+		TIMEOUT,
+	);
+
+	it.each([".odn/artifacts/reviews/r.md", "artifacts/reviews/r.md"])(
+		"a misspelt review path is broken too: %s",
+		(path) => {
+			const f = accepted();
+			f.commit("src/a.ts", "2\n", "odd", `Review: ${path}`);
+			expect(read(f.dir).s1.state).toBe("broken");
+		},
+		TIMEOUT,
+	);
+});
+
+describe("a Review trailer of another tool, from before Odin (odin#123)", () => {
+	const OLD = "Review: .old-flow/evidence/review-1.md";
+
+	it(
+		"breaks no slice, and a fix after it still voids what it changed",
+		() => {
+			const f = feature();
+			f.commit("src/old.ts", "1\n", "old fix", OLD);
+			const c1 = f.commit("src/a.ts", "1\n", "s1");
+			recordAcceptance(f.s1, c1, f.dir);
+			const c2 = f.commit("src/b.ts", "1\n", "s2");
+			recordAcceptance(f.s2, c2, f.dir);
+			expect(states(f.dir)).toEqual(["accepted", "accepted"]);
+			f.fix("src/a.ts", "2\n");
+			expect(states(f.dir)).toEqual(["void", "accepted"]);
+			for (const args of [["next"], ["accept", f.s1, "--check"]]) {
+				const { envelope } = odin(f.dir, args);
+				expect(envelope.diagnostics.join("\n")).not.toContain(
+					"not a review path",
+				);
+				expect(envelope.status).not.toBe("broken");
+			}
 		},
 		TIMEOUT,
 	);
