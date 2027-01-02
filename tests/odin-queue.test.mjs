@@ -21,8 +21,14 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultLabel } from "../src/queue-command.ts";
-import { nightLimit, timeLimitOf } from "../src/queue-limit.ts";
-import { isHolding, Queue, releaseSlot } from "../src/queue-slots.ts";
+import { nightLimit, shortLimitOf, timeLimitOf } from "../src/queue-limit.ts";
+import {
+	isHolding,
+	Queue,
+	releaseSlot,
+	runsBeside,
+	shortLane,
+} from "../src/queue-slots.ts";
 import { nightRules } from "../src/run-night.ts";
 import { nightOn } from "./helpers/run-window.mjs";
 import { ignoredOdinRepo, put } from "./helpers/status.mjs";
@@ -283,6 +289,85 @@ describe("the queue's slots", () => {
 		expect(b.claim(slot, 2, who("b"))).toBeNull();
 		expect(readdirSync(slot)).not.toContain("2.json");
 	});
+});
+
+describe("the short runs, beside an older Odin that shares the folder", () => {
+	/** The files that an Odin without `--short` leaves for a heavy run at work, and for one
+	    that waits. */
+	const olderRuns = (root) => {
+		const pid = process.pid;
+		const since = new Date().toISOString();
+		mkdirSync(join(root, "slot-0"), { recursive: true });
+		mkdirSync(join(root, "waiting"));
+		const held = join(root, "slot-0", "1");
+		writeFileSync(
+			`${held}.json`,
+			`{"pid":${pid},"label":"pnpm test","folder":"/work/old","slots":1,"since":"${since}"}`,
+		);
+		writeFileSync(`${held}.run`, String(pid));
+		writeFileSync(join(root, "waiting", `000000000000001-${pid}-1`), "1");
+		return held;
+	};
+	const shortTurn = (root, label) => {
+		const queue = new Queue({ root: shortLane(root), slots: 1 });
+		return queue.tryTake(queue.join(who(label)));
+	};
+
+	it("its heavy runs, at work and waiting, hold up no short run", () => {
+		const { root } = world();
+		const older = olderRuns(root);
+		const { held } = shortTurn(root, "spec");
+		expect(held).not.toBeNull();
+		expect(isHolding(root, older)).toBe(true);
+		expect(isHolding(root, held)).toBe(true);
+		// So the processor, which the heavy run fills, is not looked at.
+		expect(runsBeside(root, held)).toBe(true);
+	});
+
+	it("a short run, at work or waiting, leaves nothing where the older one looks", () => {
+		const w = world();
+		expect(shortTurn(w.root, "spec").held).not.toBeNull();
+		expect(shortTurn(w.root, "next")).toMatchObject({
+			held: null,
+			holders: [{ label: "spec" }],
+		});
+		// An older one reads `waiting`, `slot-<n>` and the file short.json.
+		expect(readdirSync(w.root)).toEqual(["short"]);
+		expect(look(w)).toMatchObject({ slots: 1, tookOver: null });
+	});
+
+	it("a heavy run is still written as the older one reads it", () => {
+		const w = world();
+		const { held } = look(w);
+		const claim = JSON.parse(readFileSync(`${held}.json`, "utf-8"));
+		const fields = ["pid", "label", "folder", "slots", "since"];
+		expect(Object.keys(claim)).toEqual(fields);
+		expect(held).toBe(join(w.root, "slot-0", "1"));
+	});
+
+	it(
+		"the launcher takes the call of an older one that waited while it was replaced",
+		() => {
+			const dir = temp();
+			const base = join(dir, "call");
+			const command = [NODE, "-e", "setInterval(() => {}, 1000)"];
+			writeFileSync(
+				`${base}.json`,
+				JSON.stringify({
+					...{ owner: process.pid, held: null, command },
+					...{ timeLimit: 300, cwd: dir },
+				}),
+			);
+			const launcher = new URL("../src/queue-launch.ts", import.meta.url);
+			spawnSync(NODE, [fileURLToPath(launcher), base], { timeout: TIMEOUT });
+			expect(JSON.parse(readFileSync(`${base}.end`, "utf-8"))).toEqual({
+				kind: "stopped",
+				message:
+					"it ran longer than its limit of 0.005 min (--time-limit) and was ended",
+			});
+		},
+		TIMEOUT,
+	);
 });
 
 describe("the label of a command without one", () => {
@@ -644,6 +729,124 @@ describe("odin queue, run for real", () => {
 		TIMEOUT,
 	);
 
+	it(
+		"a --short run passes a heavy one at work and one that waits, also with a queue inside it",
+		async () => {
+			const dir = temp();
+			const root = join(dir, "queue");
+			const { ticks, stop, args } = longCommand(dir);
+			const holder = start(root, args);
+			await until("the command", () => existsSync(ticks));
+			const waiter = start(root, ["--", NODE, "-e", ""]);
+			await until("the wait line", () => waiter.errors().includes("waiting"));
+
+			const quick = ["--max-wait", "0", "--", NODE, "-e", "process.exit(5)"];
+			const short = run(root, ["--short", ...quick], {
+				env: { ODIN_QUEUE_SLOTS: "2" },
+			});
+			expect(short.status, short.stderr).toBe(5);
+			expect(short.stderr).not.toContain("waiting");
+			const inner = ["--", NODE, ODIN, "queue", ...quick];
+			const outer = run(root, ["--short", ...inner]);
+			expect(outer.status, outer.stderr).toBe(5);
+
+			expect(holder.child.exitCode).toBeNull();
+			expect(waiter.child.exitCode).toBeNull();
+			writeFileSync(stop, "");
+			expect((await holder.ended).code).toBe(0);
+			expect((await waiter.ended).code).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"--short runs never run at the same time",
+		async () => {
+			const dir = temp();
+			const log = join(dir, "log");
+			const work = script(dir, "work.cjs", [
+				'const { appendFileSync } = require("node:fs");',
+				`const note = (what) => appendFileSync(${JSON.stringify(log)}, what);`,
+				'note("<"); setTimeout(() => note(">"), 100);',
+			]);
+			const runs = [1, 2, 3].map(() =>
+				start(join(dir, "queue"), ["--short", "--", NODE, work]),
+			);
+			const codes = await Promise.all(runs.map(({ ended }) => ended));
+			expect(codes.map(({ code }) => code)).toEqual([0, 0, 0]);
+			expect(readFileSync(log, "utf-8")).toBe("<><><>");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a --short run over its limit is ended with all it started, and told to run without --short",
+		async () => {
+			const dir = temp();
+			const { ticks, args } = longCommand(dir);
+			const root = join(dir, "queue");
+			const res = run(root, ["--short", "--time-limit", "0.05", ...args]);
+			expect(res.status).toBe(125);
+			expect(res.stderr).toContain(
+				"ran longer than its limit of 0.05 min (--short)",
+			);
+			expect(res.stderr).toContain("run it again without --short");
+			const size = sizeOf(ticks);
+			await pause(500);
+			expect(sizeOf(ticks)).toBe(size);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a killed --short run does not hold up the next one",
+		async () => {
+			const dir = temp();
+			const root = join(dir, "queue");
+			const { ticks, args } = longCommand(dir);
+			const holder = start(root, ["--short", ...args]);
+			await until("the command", () => existsSync(ticks));
+			const quick = ["--", NODE, "-e", ""];
+			const blocked = run(root, ["--short", "--max-wait", "0", ...quick]);
+			expect(blocked.status).toBe(124);
+			holder.child.kill("SIGKILL");
+			await holder.ended;
+			expect(run(root, ["--short", ...quick]).status).toBe(0);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a --short run is in the record of runs",
+		() => {
+			const repo = ignoredOdinRepo(temp());
+			const command = [NODE, "-e", "process.exit(3)"];
+			const root = join(temp(), "queue");
+			const res = run(root, ["--short", "--", ...command], { cwd: repo });
+			expect(res.status, res.stderr).toBe(3);
+			const record = join(repo, ".git", "odin", "suite", "runs.jsonl");
+			const lines = readFileSync(record, "utf-8").trim().split("\n");
+			expect(lines.map((line) => JSON.parse(line))).toMatchObject([
+				{ command, exit: 3 },
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it("a --short run has two minutes by day and at night, and may ask for less only", () => {
+		const dir = temp();
+		for (const night of ["", "1"]) {
+			vi.stubEnv("ODIN_RUN", night);
+			vi.stubEnv("ODIN_RUN_NIGHT", night);
+			expect(shortLimitOf(undefined, dir)).toBe(2 * 60_000);
+		}
+		vi.unstubAllEnvs();
+		expect(shortLimitOf("0.5", dir)).toBe(30_000);
+		expect(shortLimitOf("2", dir)).toBe(2 * 60_000);
+		for (const text of ["2.1", "0"])
+			expect(() => shortLimitOf(text, dir)).toThrow("2 minutes at most");
+	});
+
 	it("a command has two hours in a session of the night, and no limit by day", () => {
 		const dir = temp();
 		// The suite itself may run in a session of the night.
@@ -697,6 +900,9 @@ describe("odin queue, run for real", () => {
 		[["--slots", "0", "--", NODE], {}, "--slots"],
 		[["--max-wait", "soon", "--", NODE], {}, "--max-wait"],
 		[["--time-limit", "soon", "--", NODE], {}, "--time-limit"],
+		[["--short", "--time-limit", "3", "--", NODE], {}, "2 minutes at most"],
+		[["--short", "--slots", "2", "--", NODE], {}, "leave out --slots 2"],
+		[["--short", "--mutation", "main"], {}, "no option for a mutation run"],
 		[["pnpm", "test"], {}, "--"],
 		[["--"], {}, "command"],
 		[["--nope", "--", NODE], {}, "--nope"],
