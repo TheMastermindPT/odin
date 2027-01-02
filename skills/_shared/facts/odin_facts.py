@@ -5,14 +5,15 @@
 # as UTF-8 JSON on stdin and prints one JSON line on stdout:
 #   {"status": "ok", "python": "3.12.1", "files": {key: facts}}
 # Each facts entry is {"status": "ok", "defs": [...], "classes": [...], "module_marks": [...]}
-# (a def whose marks may hold rows has "rows": the text of the constants they name, null when
-# the file does not settle what one holds)
+# (a def whose marks may hold rows has "rows": a digest of the text of what they name in the
+# file, null when the file does not show how many rows there are)
 # or {"status": "broken", "why": "SyntaxError line 7 (Python 3.12)"}: a file the parser
 # cannot read (a syntax error, a null byte, a nesting too deep: MemoryError or
 # RecursionError) is broken alone. A leading UTF-8 BOM is dropped.
 # It only parses text with `ast`: it never imports, runs or reads project code.
 
 import ast
+import hashlib
 import json
 import sys
 
@@ -159,41 +160,111 @@ def uses_outside(nodes):
     return [n for n in names_in(nodes[:1]) if id(n) not in later]
 
 
+# What an expression stands for: all the rows of a table, something that makes them, or a part
+# of one row.
+ALL, MAKER, PART = "all", "maker", "part"
+
+
+def table_arguments(mark):
+    """The arguments of a `parametrize(...)` by name; none when a `*` or `**` hides them."""
+    args = list(zip(("argnames", "argvalues"), getattr(mark, "args", [])))
+    given = args + [(k.arg, k.value) for k in getattr(mark, "keywords", [])]
+    is_hidden = any(key is None or isinstance(value, ast.Starred) for key, value in given)
+    return [] if is_hidden else given
+
+
+def mark_parts(mark):
+    """The expressions in a mark, each with what it stands for."""
+    if isinstance(mark, (ast.List, ast.Tuple)):
+        return [part for m in mark.elts for part in mark_parts(m)]
+    kind = mark_of(dotted(getattr(mark, "func", mark)))
+    given = table_arguments(mark) if kind == "parametrize" else []
+    parts = [(value, ALL if key == "argvalues" else PART) for key, value in given]
+    return parts or [(mark, PART if kind in SKIPS else MAKER)]
+
+
+def row_parts(node):
+    """The same for what holds all the rows. Only a spread hides how many a list, tuple, set or
+    dict written out has."""
+    if isinstance(node, (ast.List, ast.Tuple, ast.Set)):
+        return [(n.value, ALL) if isinstance(n, ast.Starred) else (n, PART) for n in node.elts]
+    if isinstance(node, ast.Dict):
+        pairs = zip(node.keys, node.values)
+        return [p for k, v in pairs for p in ([(k, PART), (v, PART)] if k else [(v, ALL)])]
+    return [(node, MAKER)]
+
+
+def held_by(statement, role):
+    """What to follow in a statement: all of it for a part of a row, else the value it gives."""
+    value = getattr(statement, "value", None)
+    return statement if role == PART or value is None else value
+
+
+def given_names(statement):
+    """The names a statement defines, sets or changes in place; not the ones it imports."""
+    if isinstance(statement, FUNCTIONS + (ast.ClassDef,)):
+        return [statement.name]
+    targets = getattr(statement, "targets", None) or [getattr(statement, "target", statement)]
+    nodes = [n for target in targets for n in ast.walk(target)]
+    given = [n for n in nodes if isinstance(getattr(n, "ctx", None), (ast.Store, ast.Del))]
+    return {root_name(n) for n in given + [n for n in nodes if is_change(n)]}
+
+
 class Rows:
-    """The constants the tables of one file name, for the ones the file itself settles."""
+    """The text of what the tables of one file hold, where the file shows how many rows each
+    has (row_parts), in place or through plain constants. What one row uses is not asked that
+    much: the functions, classes and variables of the file are compared by their text, with
+    those they use in turn. An import, and a change made inside a function, are not seen, as
+    for a test without a table."""
 
     def __init__(self, tree, text):
         nodes = list(ast.walk(tree))
         self.constants = plain_constants(tree, nodes)
         self.outside = uses_outside(nodes)
         self.lines = text.replace("\r\n", "\n").split("\n")
+        self.givers = {}
+        for owner in [n for n in nodes if isinstance(n, (ast.Module, ast.ClassDef))]:
+            for statement in owner.body:
+                for name in given_names(statement):
+                    self.givers.setdefault(name, []).append(statement)
 
-    def named_in(self, marks):
-        """The constants `marks` name, by name, followed through the names each uses; one
-        that is no plain constant is None."""
-        found = {}
-        queue = [n.id for n in names_in(marks)]
-        for name in queue:
-            if name in found or name in ("pytest", "mark"):
+    def follow(self, marks):
+        """Every name `marks` use, with what it stands for, and the statements behind them,
+        followed through the names those use in turn."""
+        queue = mark_parts(ast.List(marks))
+        seen, found = set(), {}
+        for node, role in queue:
+            if role == ALL and not isinstance(node, ast.Name):
+                queue += row_parts(node)
                 continue
-            found[name] = self.constants.get(name)
-            if found[name] is not None:
-                queue.extend(n.id for n in names_in([found[name].value]))
-        return found
+            givers = self.givers_of({n.id: 1 for n in names_in([node]) if (n.id, role) not in seen})
+            seen |= {(n.id, role) for n in names_in([node])}
+            found.update(dict.fromkeys(givers))
+            queue += [(held_by(giver, role), role) for giver in givers]
+        return seen, list(found)
+
+    def givers_of(self, names):
+        return [giver for name in names for giver in self.givers.get(name, [])]
+
+    def is_handed_on(self, names, found):
+        """True when one of `names` is used outside the variables of `found`."""
+        own = {id(n) for n in names_in(s for s in found if hasattr(s, "value"))}
+        return any(n.id in names and id(n) not in own for n in self.outside)
 
     def text_of(self, marks):
-        """The text of every constant `marks` name; None when one is not settled: no plain
-        constant, or used outside (uses_outside)."""
-        found = self.named_in(marks)
-        if None in found.values():
+        """A digest of the text of all that `marks` name in the file. None when it does not
+        show how many rows there are: a name that decides it is no plain constant, or is used
+        outside (uses_outside)."""
+        seen, found = self.follow(marks)
+        counted = {name for name, role in seen if role != PART} - {"pytest", "mark"}
+        if self.is_handed_on(counted, found) or not counted <= self.constants.keys():
             return None
-        own = {id(n) for n in names_in(found.values())}
-        if any(n.id in found and id(n) not in own for n in self.outside):
-            return None
-        return "\n".join(self.source_of(s) for s in found.values())
+        text = "\n".join(self.source_of(s) for s in found)
+        return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
     def source_of(self, statement):
-        return "\n".join(self.lines[statement.lineno - 1 : statement.end_lineno])
+        first = min([statement, *getattr(statement, "decorator_list", [])], key=lambda n: n.lineno)
+        return "\n".join(self.lines[first.lineno - 1 : statement.end_lineno])
 
 
 def entry(node, chain, aliases):

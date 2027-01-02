@@ -98,7 +98,7 @@ export const holdsPython = (facts, path, source, title) => {
 const idOf = (def) => [...def.chain, def.name].join("::");
 
 /** testFrame's answer (test-ranges.mjs) for the test `title`. Where the scanner cannot see
-    what its tables hold and the facts can, `rows` is the text of the constants they name
+    what its tables hold and the facts can, `rows` is a digest of what they name in the file
     (odin_facts.py), to compare too. */
 export const framePython = (facts, path, source, title) => {
 	const { inBlock, ...frame } = testFrame(source, title, path);

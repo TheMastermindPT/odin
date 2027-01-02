@@ -12,8 +12,8 @@
 //   - A title is a whole string or template literal, as written between its quotes; the
 //     `${…}` parts of a template are kept (`filled` is the title with each as `${x}`).
 //     Any other first argument is a test whose title is not written out.
-//   - `around` is the callee of every describe or test around it, `rows` the text of the
-//     constants its tables name (js-rows.mjs), and `unseen` why neither they nor the
+//   - `around` is the callee of every describe or test around it, `rows` the text of
+//     what its tables name in the file (js-rows.mjs), and `unseen` why neither they nor the
 //     test's text show all it runs over (test-tables.mjs). `groups` holds the
 //     titles of the describes around it, outermost first (null for one not written out),
 //     or is null when it stands in a function that no describe or test takes directly, which
@@ -68,19 +68,40 @@ const skipOf = (calls, marks) => {
 	};
 };
 
+/** The `loops` that only make one of `tests` each, with no other code in them: the test, the
+    `head` of the loop and the `list` it runs over. */
+const loopsOf = (loops, tests, codeOf) =>
+	loops.flatMap(({ start, end, callee: list }) => {
+		const test = tests.find(
+			(t) =>
+				list.end <= t.from &&
+				/^\s*\)\s*\{?\s*$/.test(codeOf(list.end, t.from)) &&
+				/^[\s;}]*$/.test(codeOf(t.end, end)),
+		);
+		return test ? [{ test, head: { start, end: list.end }, list }] : [];
+	});
+
 /** What the text of the test and of what is around it (`calls`) does not show: `rows`, the
-    constants its tables name (js-rows.mjs, "" for none), and `unseen`, why even they do not
-    show all it runs over, or undefined. */
-const unseenOf = (calls, test, { tables, blocks, rowsOf, textOf }) => {
+    text of what its tables name in the file (js-rows.mjs, "" for none), and `unseen`, why
+    even that does not show all it runs over, or undefined. A loop that only makes the test
+    counts as a table, its head as a part of the text. */
+const unseenOf = (calls, test, { tables, loops, blocks, rowsOf, textOf }) => {
+	const own = loops.filter((loop) => loop.test === test);
+	const heads = own.map(({ head }) => textOf(head.start, head.end));
 	const open = calls
 		.filter(({ parts }) => /^(?:each|for)$/.test(parts.at(-1)))
 		.flatMap(({ maker }) =>
 			tables.filter((t) => t.end === maker?.end && t.start >= maker.callee.end),
 		)
-		.filter((t) => !isLiteralJsTable(textOf(t.start, t.end)));
+		.filter((t) => !isLiteralJsTable(textOf(t.start, t.end)))
+		.concat(own.map(({ list }) => list));
 	const rows = open.length > 0 ? rowsOf(open) : "";
-	if (rows === null) return { rows: "", unseen: IN_TABLE };
-	return { rows, unseen: blocks.has(test.start) ? IN_BLOCK : undefined };
+	const isBlock = blocks.has(test.start);
+	if (rows === null) return { rows: "", unseen: isBlock ? IN_BLOCK : IN_TABLE };
+	return {
+		rows: [...heads, rows].join("\n"),
+		unseen: isBlock && own.length === 0 ? IN_BLOCK : undefined,
+	};
 };
 
 const NOT_WRITTEN = { raw: null };
@@ -229,8 +250,11 @@ export const fileFacts = (text, hits) => {
 			status: "unsure",
 			why: `the call at line ${cut.lines[0]} does not end in )`,
 		};
+	const tests = scopes.filter(({ kind }) => kind !== "describe");
+	const loops = loopsOf(of("loop"), tests, codeOf);
 	const ctx = {
 		scopes,
+		loops,
 		annotations: annotationsOf(read, scopes, {
 			guarded: startsOf(of("guarded")),
 			helpers: startsOf(of("helper")),
@@ -238,21 +262,13 @@ export const fileFacts = (text, hits) => {
 		tables: of("table"),
 		blocks: startsOf(of("block")),
 		hidden: startsOf(of("hidden")),
-		rowsOf: rowsReader({
-			names: of("name"),
-			constants: of("constant"),
-			tables: of("table"),
-			textOf,
-			code: codeOf(0, code.length),
-		}),
+		rowsOf: rowsReader({ of, loops, textOf, code: codeOf(0, code.length) }),
 		textOf,
 		lineOf: (at) => textOf(0, at).split("\n").length,
 	};
 	return {
 		status: "ok",
-		tests: scopes
-			.filter(({ kind }) => kind !== "describe")
-			.map((test) => testOf(test, ctx)),
+		tests: tests.map((test) => testOf(test, ctx)),
 		calls: callsOf(of("other"), {
 			known: new Set(calls.map(keyOf)).difference(new Set(open)),
 			code: codeOf(0, code.length),
