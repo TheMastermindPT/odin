@@ -198,6 +198,12 @@ export declare const openReprove: (
 		readonly contractSupport?: (commit: string) => ContractSupport;
 		/** The words the caller was given, when `args` are not those. */
 		readonly typed?: readonly string[];
+		/** The workers of a Playwright run for which nobody chose them, and the line that
+		    says so; null or absent for Playwright's own number. */
+		readonly browserLimit?: {
+			readonly workers: number;
+			readonly said: string;
+		} | null;
 	},
 ) => {
 	readonly red: () => ReproveResult;

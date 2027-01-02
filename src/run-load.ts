@@ -41,6 +41,7 @@ import { readFileSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { join, resolve, win32 } from "node:path";
 import { maxFeatures, othersAt } from "./run-limit.ts";
+import { PYTEST, SHARED, sharesIn, VITEST } from "./run-share.ts";
 import { type Repo, readGit, readRepo } from "./status-git.ts";
 
 /** The cores that the developer keeps. */
@@ -105,11 +106,6 @@ const isSilentOnWorkers = (root: string): boolean => {
 	]);
 	return status === 1;
 };
-
-const PYTEST = "PYTEST_XDIST_AUTO_NUM_WORKERS";
-const VITEST = "VITEST_MAX_WORKERS";
-/** Lists the shares that odin set, as `NAME=4,OTHER=4`: not a choice of the developer's. */
-const SHARED = "ODIN_RUN_WORKERS";
 
 const isSet = (env: NodeJS.ProcessEnv, name: string): boolean =>
 	Object.keys(env).some((key) => key.toUpperCase() === name);
@@ -272,20 +268,6 @@ const ONE_RUN =
 	/^((npx|bunx|npm|pnpm|yarn|bun|exec|dlx|run|uv|poetry|pdm|hatch|python[\d.]*|py|node|-m) )*(\S*[\\/])?(vitest(\.mjs|\.cmd|\.exe)?|pytest(\.exe)?)( [^&|;\n]*)?$/i;
 const MUTATES = /\b(stryker|mutmut)\b/i;
 const FIXES_WORKERS = new RegExp(`${SETS_WORKERS}|\\bbench\\b`, "i");
-
-/** The variables that still hold the share that odin gave, with that share: a value that
-    somebody changed since is a choice, and is left alone. */
-const sharesIn = (env: NodeJS.ProcessEnv): ReadonlyMap<string, number> =>
-	new Map(
-		(env[SHARED] ?? "")
-			.split(",")
-			.map((pair) => pair.split("="))
-			.filter(
-				([name = "", value]) =>
-					(name === PYTEST || name === VITEST) && env[name] === value,
-			)
-			.map(([name = "", value]) => [name, Number(value)]),
-	);
 
 /** The workers of the test runs in `line`, where Vitest or pytest had `share`: null for
     none of odin's. `heavy` is null where the line may not have the share of a heavy run. */

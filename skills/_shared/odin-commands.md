@@ -260,6 +260,10 @@ with `cannot be proved here: ...`. An Electron test says that before any launch 
 ignores the app file it starts and the copy has none. Its windows open on the desktop of
 whoever runs it: preflight and the command say so first, so ask before you run it while
 the developer works.
+When neither the command (`--workers`, `-j`) nor the Playwright config says how many
+browsers run at once, and little memory is free, `odin reprove-red` starts fewer than
+Playwright would and says `ran with <n> browser workers: ...`. The tests and what they prove
+are the same. To choose yourself, set `workers` in the config.
 
 A row added to a test table (pytest's parametrize, `it.each`, `test.each`, a title made
 in a loop) is proven by the run of the whole test, never by a run of the row alone. The

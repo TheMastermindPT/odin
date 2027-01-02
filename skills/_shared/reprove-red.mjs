@@ -208,6 +208,7 @@ import {
 	parsePlaywrightReport,
 	stoppedOutsideTargets,
 } from "./playwright-report.mjs";
+import { withBrowserWorkers } from "./playwright-workers.mjs";
 import { pytestStop } from "./pytest-stop.mjs";
 import { cwdPath, longPath, realPath } from "./real-path.mjs";
 import { repoViews } from "./repo-view.mjs";
@@ -1112,7 +1113,8 @@ const placesOf = (top, cwd, python) =>
 
 /** Builds the scratch copy in a fresh folder of the system's temporary folder (short,
     outside the git dir), places the links and runs the command in the caller's folder of
-    it (`place`, see placesOf); returns `{ code, verdict, diagnostics }`. A Python run gets a fresh guard folder and the guarded environment (D11, D18), and a
+    it (`place`, see placesOf); returns `{ code, args, verdict, diagnostics }`, `args` the
+    command as it ran. A Python run gets a fresh guard folder and the guarded environment (D11, D18), and a
     temporary folder inside a checkout folder is broken before anything is made (D23); its
     records are judged before cleanup (`verdict`: the guard's run line, or undefined;
     `diagnostics`: its unfinished child records, see importJudgement). The
@@ -1138,12 +1140,15 @@ const rerun = ({ top, place, build, links, python, selected, run }) => {
 					)
 				: callerEnv,
 		);
+		let args = run.argsIn(runDir);
 		if (!python)
-			beforeLaunch({ top, scratch, runDir, tests: selected, words: run.args });
+			beforeLaunch({ top, scratch, runDir, tests: selected, words: args });
 		const code = guardedRun(links, () => {
-			const first = runCommand(run, runDir, env);
-			const args = run.again({ runDir, scratch, env });
-			return args ? runCommand({ ...run, args }, runDir, env) : first;
+			const first = runCommand({ ...run, args }, runDir, env);
+			const again = run.again({ runDir, scratch, env });
+			if (again === undefined) return first;
+			args = again;
+			return runCommand({ ...run, args }, runDir, env);
 		});
 		const judged = guard
 			? importJudgement({
@@ -1153,7 +1158,7 @@ const rerun = ({ top, place, build, links, python, selected, run }) => {
 					top,
 				})
 			: { verdict: undefined, diagnostics: [] };
-		return { code, ...judged, runDir, scratch };
+		return { code, args, ...judged, runDir, scratch };
 	} finally {
 		try {
 			if (scratch) removeScratch(scratch, links);
@@ -1475,7 +1480,7 @@ const greenRun = (call, prepared) => {
 const launch = (call, prepared, { tag, build }) => {
 	const { top, cwd, commit, base, plan, output, python, place, links } =
 		prepared;
-	const { vitest } = prepared;
+	const { vitest, browser } = prepared;
 	const named = fromRunFolder(call.tests, place);
 	mkdirSync(dirname(output), { recursive: true });
 	const log = `${output}${tag}.log`;
@@ -1488,6 +1493,14 @@ const launch = (call, prepared, { tag, build }) => {
 		arg === "{tests}" ? selected : [fill(arg)],
 	);
 	const about = { reportFile, named, selected, python, cwd, base, commit };
+	const argsIn = (dir) => {
+		const own = withConfig(command, vitest.config);
+		const { args, said } = withBrowserWorkers(own, dir, browser.limit);
+		// What the base ran without, the commit runs without too.
+		if (said === undefined) browser.limit = null;
+		else browser.said = said;
+		return args;
+	};
 	const again = (at) =>
 		secondCommand(vitest, command, { ...about, ...at }, placedReport);
 	const env = Object.fromEntries(
@@ -1499,7 +1512,7 @@ const launch = (call, prepared, { tag, build }) => {
 	// A report or log from an earlier run is never read.
 	rmSync(reportFile, { force: true });
 	rmSync(log, { force: true });
-	const { code, verdict, diagnostics, runDir, scratch } = rerun({
+	const { args, ...ran } = rerun({
 		top,
 		place,
 		build,
@@ -1507,7 +1520,7 @@ const launch = (call, prepared, { tag, build }) => {
 		python,
 		selected,
 		run: {
-			args: withConfig(command, vitest.config),
+			argsIn,
 			env,
 			log,
 			timeout: call.timeout,
@@ -1516,13 +1529,9 @@ const launch = (call, prepared, { tag, build }) => {
 	});
 	return {
 		...about,
-		runner: withConfig(command, vitest.config),
+		...ran,
+		runner: args,
 		ways: vitest.ways,
-		code,
-		verdict,
-		diagnostics,
-		runDir,
-		scratch,
 		log,
 		promisesReport: call.promisesReport,
 		expect: call.expect,
@@ -1557,15 +1566,20 @@ export const NO_SLICE = {
     runs the same tests on the commit itself (greenRun). One after the other.
     `contractSupport` (a commit's sha in, approvedSupport's answer out) is the caller's
     reader of the `Test support:` lines the slice's approved contract holds; `typed` are
-    the words the caller was given, when `args` are not those. */
+    the words the caller was given, when `args` are not those; `browserLimit` the workers of
+    a Playwright run for which nobody chose them (playwright-workers.mjs), null for its own. */
 export const openReprove = ({
 	args,
 	cwd,
 	typed = args,
 	contractSupport = () => NO_SLICE,
+	browserLimit = null,
 }) => {
 	const call = parseArgs(args);
-	const prepared = prepare(call, cwdPath(cwd), contractSupport);
+	const prepared = {
+		...prepare(call, cwdPath(cwd), contractSupport),
+		browser: { limit: browserLimit },
+	};
 	if (prepared.python) refuseSeveral(call, typed);
 	return {
 		red: () => redRun(args, call, prepared),
@@ -1606,13 +1620,16 @@ const redRun = (args, call, prepared) => {
 	refuseUnsafeLinks(prepared, "this base");
 	const runOnce = (tag) => execute(call, prepared, tag).result;
 	const ran = repeated(call.repeat ?? 1, runOnce);
-	const { config, said } = prepared.vitest;
-	if (config === undefined) return { ...result, ...ran };
+	const { vitest, browser } = prepared;
+	const said = [vitest.said, browser.said].filter((line) => line !== undefined);
 	return {
 		...result,
 		...ran,
-		diagnostics: [`diagnostic: ${said}`, ...ran.diagnostics],
-		vitestConfig: config,
+		diagnostics: [
+			...said.map((line) => `diagnostic: ${line}`),
+			...ran.diagnostics,
+		],
+		...(vitest.config === undefined ? {} : { vitestConfig: vitest.config }),
 	};
 };
 

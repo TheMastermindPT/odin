@@ -89,6 +89,7 @@ import {
 } from "../skills/_shared/reprove-red.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
+import { type BrowserLimit, browserLimit } from "./browser-workers.ts";
 import { fillContext } from "./call-context.ts";
 import {
 	type Command,
@@ -384,16 +385,24 @@ const unprovenOf = (
 };
 
 /** The helper's call, one it rejects thrown as a UsageError; `proof` tells the slice whose
-    contract may name test support, `typed` are the words the caller gave. */
+    contract may name test support, `typed` are the words the caller gave, `browserLimit`
+    the workers for Playwright. */
 const openOf = (
 	args: readonly string[],
-	at: { cwd: string; proof: ProofPlace; typed: readonly string[] },
+	{
+		proof,
+		...at
+	}: {
+		cwd: string;
+		proof: ProofPlace;
+		typed: readonly string[];
+		browserLimit: BrowserLimit | null;
+	},
 ) => {
-	const { cwd, proof, typed } = at;
 	const contractSupport = (commit: string) =>
-		namedSupport({ cwd, proof, commit });
+		namedSupport({ cwd: at.cwd, proof, commit });
 	try {
-		return openReprove({ args, cwd, typed, contractSupport });
+		return openReprove({ args, ...at, contractSupport });
 	} catch (error) {
 		if (error instanceof ReproveUsageError)
 			throw new UsageError(error.message, { detail: error.detail });
@@ -507,7 +516,13 @@ export const reproveRedCommand: Command = {
 		const place = named ?? placeFileOf(sliceFile);
 		const recorded = placeOf(args, place);
 		const result = recordRun({ cwd, place: recorded, usage: USAGE }, () => {
-			const at = { cwd, proof: recorded.proof, typed: all };
+			const at = {
+				cwd,
+				proof: recorded.proof,
+				typed: all,
+				// Read once, so that every run of the call gets the same number.
+				browserLimit: browserLimit(),
+			};
 			const { red, green } = openOf(args, at);
 			const run = red();
 			const plan = followUpsOf(run, (words) => openOf(words, at).red());
