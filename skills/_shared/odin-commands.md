@@ -680,6 +680,22 @@ A written `Full suite` line proves nothing; cite `odin suite-proof`. Its summary
 the command that ran; an uncommitted config can swap that command unseen, and the record
 cannot stop it, so check the named command.
 
+**Groups of tests.** Odin cannot guess which tests depend on which files; `test_groups` in
+`.odin/config.json` says it: `[{"name": "import in the browser", "command": ["pnpm",
+"e2e:import"], "paths": ["src/import/**", "e2e/import/**"]}]`, with `"root": "web"` when the
+command runs from a folder. Then `odin suite-proof` adds a line for each group. `holds`: it
+passed on the named commit and no file it depends on differs here. `owed`: such a file
+changed, its last run failed, or there is none; the line names the command. `cannot tell` is
+never `holds`. Dependency files, tool settings and test support that no group names count
+for every group. Another line counts and names the changed production files in no group.
+This informs only: it helps to choose what to run while you build and fix, and never stands
+in for a run that the contract or a gate requires. The whole suite still runs once at the
+end and is judged as before, since the list may have gaps.
+Propose the list when a project has several slow commands: read what each one's tests open
+and import, put the tests' own files in `paths` too, show the developer the exact JSON, and
+write it only after a yes. When a file turns up in no group, or a test broke whose group
+held, propose the missing path in the same way.
+
 `odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] --mutation <base>`
 runs `mutation.command` (`.odin/config.json`) from the repository root on the source
 files changed from the merge-base with `<base>` to `HEAD`, excluding tests, non-source
