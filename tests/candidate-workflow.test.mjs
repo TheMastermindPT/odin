@@ -37,6 +37,10 @@ const dispatchPath = new URL(
 	"../skills/_shared/artifact-review-dispatch.md",
 	import.meta.url,
 );
+const commandsPath = new URL(
+	"../skills/_shared/odin-commands.md",
+	import.meta.url,
+);
 const implementPath = new URL("../skills/implement/SKILL.md", import.meta.url);
 const validatePath = new URL("../skills/validate/SKILL.md", import.meta.url);
 const workflowTexts = () => [joined(readFileSync(workflow, "utf8"))];
@@ -289,11 +293,20 @@ describe("lane rules", () => {
 	});
 
 	it("mutation runs once after the last review round", () => {
-		// D35, verbatim (S24).
+		// D35 (S24); how long a run counts is stated once in full, in odin-commands.md.
 		const RUN_ONCE =
-			"Mutation runs once, on the final candidate after the last review round's fixes or after the developer ends reviews; a run on an earlier candidate never counts for a later one.";
+			"Mutation runs once, on the final candidate after the last review round's fixes or after the developer ends reviews; it counts for code unchanged since (`odin-commands.md`).";
+		const commands = joined(readFileSync(commandsPath, "utf8"));
+		for (const rule of [
+			"A run counts for each production file that has not changed since it.",
+			"After a fix in some production files only those are run again, as `odin next` says.",
+			"After a change of tests alone nothing is owed again",
+			"name both commits and both runs in the evidence",
+			"After a change of tests alone, run the changed test files; the whole suite runs once, on the final candidate. This is guidance, no gate",
+		])
+			expect(commands).toContain(rule);
 		const REUSE =
-			"Validate reuses a recorded mutation run only when it ran on the revision being validated; otherwise it runs mutation once on that revision.";
+			"Validate reuses a recorded mutation run for each production file that has not changed since it, and runs mutation once for the others.";
 		const count = (text, phrase) => text.split(phrase).length - 1;
 		for (const text of workflowTexts()) {
 			expect(count(text, RUN_ONCE)).toBe(1);
