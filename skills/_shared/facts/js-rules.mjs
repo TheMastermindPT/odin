@@ -259,6 +259,22 @@ const RULES = {
 						has: { field: "object", pattern: "$CALLEE" },
 					},
 				},
+				{
+					kind: "call_expression",
+					all: [
+						{ has: { field: "function", regex: "^Object\\.(assign|define)" } },
+						{ has: { field: "arguments", pattern: "$CALLEE" } },
+					],
+				},
+				{
+					kind: "update_expression",
+					has: { field: "argument", pattern: "$CALLEE" },
+				},
+				{
+					kind: "unary_expression",
+					regex: String.raw`^delete\b`,
+					has: { field: "argument", pattern: "$CALLEE" },
+				},
 			],
 		},
 		...AT_LOAD,

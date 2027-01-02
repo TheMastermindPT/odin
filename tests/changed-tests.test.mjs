@@ -435,6 +435,21 @@ it.each(CASES)("B38: r", (name, one) => {});
 			`const WANT = [];\nWANT.push(1);\n${inline("WANT")}`,
 			["push(1)", "push(2)"],
 		],
+		[
+			"a constant counted up",
+			`const WANT = { n: 1, m: 1 };\nWANT.n++;\n${inline("WANT")}`,
+			["WANT.n++", "WANT.m++"],
+		],
+		[
+			"a constant that loses a key",
+			`const WANT = { n: 1, m: 1 };\ndelete WANT.n;\n${inline("WANT")}`,
+			["delete WANT.n", "delete WANT.m"],
+		],
+		[
+			"a constant filled by Object.assign",
+			`const WANT = {};\nObject.assign(WANT, { n: 1 });\n${inline("WANT")}`,
+			["{ n: 1 }", "{ n: 2 }"],
+		],
 	])(
 		"a JS table with helpers in its rows: %s changes the test, a new test does not",
 		(_name, text, change) => expectRowsCompared(JS_TEST, text, change, JS_NEXT),
