@@ -56,8 +56,8 @@
 // recordApproval, approvalFile (structured results; they throw on a broken call), the
 // human-answer rule `odin decide` shares (src/decide.ts): approvalPlaceOf,
 // readLastAnswer, isFreshHere, ANSWER_WINDOW_MS, CLOCK_AHEAD_MS, and the record rules
-// acceptance.mjs shares: nextRecordedAt, provenanceFor, provenanceOf, isProvenance; and
-// judgeAnswers, for its tests.
+// acceptance.mjs shares: nextRecordedAt, provenanceFor, isProvenance; and
+// judgeAnswers and provenanceOf, for tests.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -422,8 +422,11 @@ const gatherAnswers = (place, feature) => {
     may name none, and is then of any of the feature. */
 const isKeptFor = ({ decision, ...last }, { artifact, kind }) => {
 	const { asks, grants, feature, contracts, file } = decision;
-	const asked = asks ?? grants ?? (isRequestForChanges(last) ? kind : null);
-	if (asked !== kind || feature !== featureOf(artifact)) return false;
+	// odin run never asks for an acceptance without proofs; what it asks of the whole
+	// acceptance is about that too.
+	const own = kind === "waive" ? "accept" : kind;
+	const asked = asks ?? grants ?? (isRequestForChanges(last) ? own : null);
+	if (asked !== own || feature !== featureOf(artifact)) return false;
 	return kind === "approve"
 		? contracts === undefined || askedText(contracts, artifact) !== undefined
 		: file === null || sameWorktree(file, realPosix(artifact));
@@ -444,7 +447,7 @@ const verdictOfLast = ({ last, isNear }, about) => {
 	}
 	if (!isKeptFor(last, about)) return null;
 	const note = keptNote(last, about);
-	return note === null ? { last } : refusedFor(note);
+	return note === null ? { last } : refusedFor(note, about.kind === "waive");
 };
 
 /** The same of an answer that said-answers.mjs keeps. */
@@ -511,7 +514,11 @@ const newestVerdict = (counting) => {
 
 /** That no answer is about it. */
 const noAnswer = ({ kind }) => {
-	const what = kind === "accept" ? "slice at this commit" : "file";
+	const what = {
+		approve: "file",
+		accept: "slice at this commit",
+		waive: "slice at this commit without these proofs",
+	}[kind];
 	return refusedFor(
 		`no answer of the developer to a question of Odin's is a yes to this ${what} as it is now: ask them the question given here as it is printed, then run this call again. One that odin run kept counts for ${ANSWER_WINDOW_MS / 60_000} minutes`,
 		true,
@@ -560,8 +567,8 @@ const keptOnly = (found, { kind }) => {
 	return isIt ? found : refusedFor(NOT_KEPT);
 };
 
-/** Where the approval (or with `kind` "accept" the acceptance, acceptance.mjs) of
-    `artifact` came from: `{ provenance: { asked_at, session_id, questions }, note: null,
+/** Where the approval (or with `kind` "accept" the acceptance, acceptance.mjs, with "waive"
+    the one without some proofs, src/accept-gate.ts) of `artifact` came from: `{ provenance: { asked_at, session_id, questions }, note: null,
     question_at }` from the human answer that counts for it (judgeAnswers): one to Odin's own
     question, at most a day old, or one that `odin run` kept, at most `windowMs` (5 s ahead
     allowed); else `{ provenance: null, note, isRefused, question }` with why nothing may be

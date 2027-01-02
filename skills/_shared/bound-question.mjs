@@ -1,5 +1,5 @@
 // bound-question.mjs: the questions that Odin writes for approvals and acceptances, each for
-// one file or for several. No other question records one: nothing reads the words of a
+// one file or for several, and for an acceptance without some proofs (`waive`), for one. No other question records one: nothing reads the words of a
 // question that a session wrote itself.
 //
 // The header is the id, `<8 hex>.q`, made of all that a yes would cover: the kind, each file
@@ -8,8 +8,8 @@
 // `<git-common-dir>/odin/questions/<id>.json` when it is printed, so that the answer can be
 // tied to it (said-answers.mjs), whatever the language it is asked in.
 //
-// Importable: isQuestionId, nameOf, approveQuestion, acceptQuestion, printed, questionAt,
-// writeWhole, dropOlder, CHOICES, QUESTION_MAX.
+// Importable: isQuestionId, nameOf, approveQuestion, acceptQuestion, waiveQuestion, printed,
+// questionAt, writeWhole, dropOlder, CHOICES, QUESTION_MAX.
 
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -57,6 +57,12 @@ const BUILD = [
 	["Approve without the build", CHOICES.approve[1]],
 ];
 
+const WAIVE = [
+	"Accept without proof",
+	"The gap and this reason are kept in the acceptance record",
+];
+const DO_NOT = ["Do not accept", "The slice stays open"];
+
 const hashOf = (value) =>
 	createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
@@ -76,11 +82,20 @@ const withNotes = (text, notes) => {
 
 /** `{ id, kind, items, yes, question }`: what is kept, and `question` as AskUserQuestion takes
     it. The first `yes` options are a yes, the one after them the no. */
-const bound = ({ kind, items, key, text, notes = [], choices }) => {
+const bound = ({
+	kind,
+	items,
+	key,
+	text,
+	notes = [],
+	choices,
+	no = CHOICES.changes,
+}) => {
 	const id = `${hashOf([kind, key]).slice(0, 8)}.q`;
-	const options = [...choices, CHOICES.changes].map(
-		([label, description], at) => ({ label: numbered(label, at), description }),
-	);
+	const options = [...choices, no].map(([label, description], at) => ({
+		label: numbered(label, at),
+		description,
+	}));
 	const question = { header: id, question: withNotes(text, notes), options };
 	return { id, kind, items, yes: choices.length, question };
 };
@@ -122,6 +137,17 @@ export const acceptQuestion = (slices) => {
 		text: `Do you accept ${namesIn(items)} as built at commit ${commits.join(" and ")}?`,
 		notes: [...new Set(items.flatMap(({ notes }) => notes))],
 		choices: [CHOICES.accept],
+	});
+};
+
+/** The question `text` (src/waiver-text.ts) that asks to accept one slice, as acceptQuestion
+    takes it, without some of its proofs: `gap` is a hash of all that is missing, why, and what
+    else the developer must see. */
+export const waiveQuestion = ({ artifact, hash, commit, gap }, text) => {
+	const items = [{ name: nameOf(artifact), hash, commit, notes: [], gap }];
+	return bound({
+		...{ kind: "waive", items, key: items, text },
+		...{ choices: [WAIVE], no: DO_NOT },
 	});
 };
 

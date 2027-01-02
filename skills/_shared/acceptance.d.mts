@@ -1,6 +1,6 @@
 // Types of acceptance.mjs, for src/ and the TypeScript tests (allowJs is off).
 
-import type { LastAnswer, Provenance } from "./approval.mjs";
+import type { Provenance } from "./approval.mjs";
 import type { Question } from "./bound-question.mjs";
 
 /** One acceptance as it is kept on disk. */
@@ -74,9 +74,9 @@ export declare const recordAcceptance: (
 		readonly checked?: boolean;
 		/** What the question tells the developer beside the slice. */
 		readonly notes?: readonly string[] | undefined;
-		/** The human answer that the caller matched with the very question it asked: the
-		    record comes from this one, and no other is looked for. */
-		readonly answer?: LastAnswer | undefined;
+		/** The yes that the caller matched with the very question it asked: the record
+		    comes from this one, and no other is looked for. */
+		readonly answer?: Provenance | undefined;
 		readonly now?: number;
 		readonly windowMs?: number;
 	},

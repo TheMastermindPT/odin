@@ -40,7 +40,6 @@ import {
 	isProvenance,
 	nextRecordedAt,
 	provenanceFor,
-	provenanceOf,
 } from "./approval.mjs";
 import { approvedCopyDir, evidenceDirs } from "./approval-copies.mjs";
 import { inspectApproval, latestOf, sidecarTime } from "./approval-match.mjs";
@@ -321,7 +320,8 @@ const isWrittenLine = (place, root) => {
     `odin run` kept. */
 const originOf = (artifact, root, { evidence, answer, ...about }) => {
 	const onlyKept = isNightSession(artifact, root);
-	if (answer !== undefined && !onlyKept) return provenanceOf(answer);
+	if (answer !== undefined && !onlyKept)
+		return { provenance: answer, note: null };
 	if (evidence === undefined || onlyKept)
 		return provenanceFor(artifact, root, { ...about, kind: "accept" });
 	if (!isWrittenLine(evidence, root))
@@ -381,7 +381,7 @@ export const planAcceptance = (artifact, rev, root = process.cwd()) => {
     `root` is the caller's folder; `options` holds `evidence` (originOf), `notes` (what the
     question tells the developer beside the slice), `unproven` (what they accepted without,
     `{ proofs, reason }`), `checked` (true when the caller found every other proof on
-    record), `answer` (the human answer to the question that asked for that) and, for
+    record), `answer` (the provenance of the yes to the question that asked for that) and, for
     tests, provenanceFor's clock. */
 export const recordAcceptance = (
 	artifact,

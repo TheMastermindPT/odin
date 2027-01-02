@@ -16,7 +16,7 @@ import {
 	sharedPytestVenv,
 	venvPython,
 } from "./fixtures/zoo/python.mjs";
-import { accept, answer } from "./helpers/accept-fixtures.mjs";
+import { accept } from "./helpers/accept-fixtures.mjs";
 import { validate } from "./helpers/json-schema.ts";
 import {
 	approved,
@@ -31,6 +31,7 @@ import {
 	writtenSlice,
 } from "./helpers/next-fixtures.mjs";
 import { records } from "./helpers/proof-fixtures.mjs";
+import { answerTo } from "./helpers/said-yes.mjs";
 import { git, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -437,7 +438,7 @@ describe("a row added to a table that passed", () => {
 			expect(decision).toBe("refused");
 			expect(question.question).toMatch(told);
 			expect(question.question).not.toContain("To go on");
-			answer(w.dir, question.question, question.options[0].label);
+			answerTo(w.dir, question, question.options[0].label);
 			expect(waive(w).decision).toBe("ready");
 		},
 		TIMEOUT,

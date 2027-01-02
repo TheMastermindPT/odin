@@ -81,19 +81,23 @@ export const keptNote = ({ decision, questions }, { artifact, kind, isIn }) => {
 };
 
 /** Whether the question item `item` covered just what is to be recorded: the text of
-    `artifact` as an approval keeps it, or the acceptance that `slice` asks for now. */
+    `artifact` as an approval keeps it, or the acceptance that `slice` asks for now, with the
+    gap of one without some proofs (`kind` "waive"). */
 const isCovered = (item, { artifact, kind, slice }) => {
 	if (kind === "approve") return stillStands(item.text, artifact);
-	const { hash, commit, notes = [] } = slice ?? {};
+	const { hash, commit, gap, notes = [] } = slice ?? {};
 	return (
 		item.hash === hash &&
 		item.commit === commit &&
+		item.gap === gap &&
 		JSON.stringify(item.notes) === JSON.stringify(notes)
 	);
 };
 
 const NO_TO_THIS =
 	"asks for changes; make them and ask again before anything is recorded";
+const NO_TO_GAP =
+	"does not accept it without that proof; make the proof and ask again before anything is recorded";
 const NO_TO_SOMETHING =
 	"asks for changes and does not say of which file: when it was not about this one, ask the question given here";
 const NOT_PICKED =
@@ -121,7 +125,8 @@ export const saidOf = (answer, about) => {
 	const isKind = answer.kind === about.kind;
 	if (answer.said === "no") {
 		const isAsked = !isKind || !isCovered(item, about);
-		return { note: `${start} ${NO_TO_THIS}`, isAsked };
+		const no = answer.kind === "waive" ? NO_TO_GAP : NO_TO_THIS;
+		return { note: `${start} ${no}`, isAsked };
 	}
 	if (!isKind) return null;
 	if (answer.said === "typed")
