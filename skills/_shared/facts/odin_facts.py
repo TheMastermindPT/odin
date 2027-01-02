@@ -153,10 +153,17 @@ def places_read_later(node):
     return tables + (node.body if is_test else [])
 
 
-def uses_outside(nodes):
-    """The names used anywhere else (places_read_later), where a value may be handed on and
-    changed before the tables are read."""
-    later = {id(n) for n in names_in(p for node in nodes for p in places_read_later(node))}
+def copied_names(constants):
+    """The names spread into another constant written out (`{**ROWS, 1: 2}`), which reads them."""
+    parts = [part for s in constants.values() for part in row_parts(s.value)]
+    return [node for node, role in parts if role == ALL and isinstance(node, ast.Name)]
+
+
+def uses_outside(nodes, copied):
+    """The names used anywhere else (places_read_later, and `copied`), where a value may be
+    handed on and changed before the tables are read."""
+    places = [p for node in nodes for p in places_read_later(node)]
+    later = {id(n) for n in names_in(places + copied)}
     return [n for n in names_in(nodes[:1]) if id(n) not in later]
 
 
@@ -220,7 +227,7 @@ class Rows:
     def __init__(self, tree, text):
         nodes = list(ast.walk(tree))
         self.constants = plain_constants(tree, nodes)
-        self.outside = uses_outside(nodes)
+        self.outside = uses_outside(nodes, copied_names(self.constants))
         self.lines = text.replace("\r\n", "\n").split("\n")
         self.givers = {}
         for owner in [n for n in nodes if isinstance(n, (ast.Module, ast.ClassDef))]:

@@ -323,6 +323,7 @@ describe("sinceBase", () => {
 		],
 		["a describe's", `const ROWS = [1];\n${group("describe.each(ROWS)")}`],
 		["a name it uses", `const N = [1];\nconst ROWS = [...N];\n${EACH}`],
+		["one copied", `const ROWS = [1];\nconst B = [...ROWS, 2];\n${EACH}`],
 		[
 			"one other tests read",
 			`const ROWS = [1];\nit.each(ROWS)("b", fn);\nit("c", () => { expect(go(ROWS)).toBe(ROWS[0]); });\n${EACH}`,
@@ -358,6 +359,10 @@ describe("sinceBase", () => {
 		[
 			"changed through another",
 			"const ROWS = [1];\nconst B = ROWS;\nB.push(2);",
+		],
+		[
+			"changed through a copy",
+			"const ROWS = [{ n: 1 }];\nconst B = [...ROWS];\nB[0].n = 2;",
 		],
 		[
 			"hidden",
@@ -513,6 +518,7 @@ for (const { n } of ROWS)
 			"one other tests read",
 			"ROWS = [1]\ndef test_x():\n    assert go(ROWS)\n",
 		],
+		["one copied", "ROWS = {1: [1]}\nB = {**ROWS, 2: 3}\n"],
 	])
 		itPython(
 			`a pytest table over variables, ${name}: the same text is unchanged, another is changed`,
@@ -636,6 +642,7 @@ def test_b38_r(world, name):
 		["changed in a test", "ROWS = [1]\ndef test_x():\n    ROWS.append(2)\n"],
 		["handed to a call", "ROWS = [1]\nfill(ROWS)\n"],
 		["changed through another", "ROWS = [1]\nB = ROWS\nB.append(2)\n"],
+		["changed through a copy", "ROWS = [[1]]\nB = [*ROWS]\nB[0].append(2)\n"],
 		[
 			"set in a function",
 			"ROWS = [1]\ndef f():\n    global ROWS\n    ROWS = []\n",

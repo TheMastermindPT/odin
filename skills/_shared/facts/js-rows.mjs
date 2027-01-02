@@ -4,8 +4,8 @@
 //
 // The file shows that for an array written out, in place or as one plain variable; a spread
 // in one is told the same way. Such a variable is given once, in no function but the body
-// of a describe, used only in tables, in the variables followed and in the bodies of tests,
-// and never changed in place. Anything else that makes rows (an import, a parameter, a
+// of a describe, used only in tables, in the variables followed, in spreads into another
+// such variable and in the bodies of tests, and never changed in place. Anything else that makes rows (an import, a parameter, a
 // call, a variable handed to other code) is not told, unless all it names, and all that
 // those name in turn, are such variables.
 //
@@ -92,6 +92,15 @@ export const rowsReader = ({ of, loops, textOf, code }) => {
 		return isOne && textAt(own.callee) === name && !isWritten(code, name);
 	};
 
+	/** The spreads of one name into a variable that never changes, which only read it. */
+	const copies = spreads
+		.filter((s) => wholes.has(s.start + "...".length))
+		.filter((s) =>
+			variables
+				.filter((v) => holds(v, s))
+				.some(({ callee }) => isPlain(textAt(callee))),
+		);
+
 	return (open) => {
 		const seen = new Set();
 		const found = new Set();
@@ -111,6 +120,7 @@ export const rowsReader = ({ of, loops, textOf, code }) => {
 		}
 		const places = [
 			...tables,
+			...copies,
 			...loops.map(({ list }) => list),
 			...variables.filter((v) => found.has(v)),
 		];
