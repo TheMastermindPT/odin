@@ -737,8 +737,14 @@ outside the repository, or in the folder of a bare repository, still asks.
 **`odin run` goes on at night.** An ordinary window stops at its first question. `odin night on`
 prints a line for each worktree with a feature: goes on (how much there is), or does not and
 why, then the exact commands to start, as many as may run at once (`--get data.outlook`; a
-command of two lines first goes to the folder it must be given from). Tell the developer those
-lines, and settle with them what does not go on while they are still there. Start each run
+command of two lines first goes to the folder it must be given from). A feature that goes on
+has the time its work is likely to run out (`runs_out`), and a line says from when on nothing
+will be moving, when that is before the night ends. Both are estimates: the middle working
+time of the slices that `odin run` finished in this repository, for each slice and trial left.
+With fewer than 3 it gives none. A question that comes up in the night is not foreseen. "Before
+you sleep" lists what the developer can answer now and what that unblocks
+(`--get data.before_sleep`). Tell the developer those
+lines, and settle with them what waits while they are still there. Start each run
 before the developer goes, or leave it running.
 Each session it starts is told the rules of the night, which stand in place of every line
 of a skill that says to ask the developer:

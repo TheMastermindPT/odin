@@ -60,7 +60,11 @@ import {
 } from "./contract.ts";
 import { gitTop } from "./git.ts";
 import { ITEM_SCHEMA, listText, nightItems } from "./night-list.ts";
-import { OUTLOOK_SCHEMA, outlookLines, outlookOf } from "./night-outlook.ts";
+import {
+	outlookOf,
+	TONIGHT_PROPERTIES,
+	type Tonight,
+} from "./night-outlook.ts";
 import { choicesText, TOOK_OPTIONS, tookChoice } from "./night-took.ts";
 import { aroundText, NIGHT_PROPERTIES, nightView } from "./night-view.ts";
 import { replaceFile } from "./odin-dir.ts";
@@ -214,7 +218,7 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 	clearFolder(stateFile(home.common));
 	const cross = values.cross === true;
 	replaceFile(stateFile(home.common), stateText(start, end, { cross }));
-	const { outlook, lines } = tonight(home, start);
+	const { lines, ...told } = tonight(home, { start, end });
 	const result: object = said(home, {
 		summary: stateOf(home),
 		more: [
@@ -224,20 +228,19 @@ const turnOn = (home: Home, values: Values): CommandResult => {
 			MORE,
 		],
 	});
-	const data = { ...nightView(home.common), outlook };
+	const data = { ...nightView(home.common), ...told };
 	return { ...result, data } as CommandResult;
 };
 
 /** What the night will move (night-outlook.ts). The night is on by then, so what cannot be
     told is a line, never a failure of the call. */
-const tonight = ({ cwd }: Home, start: Date) => {
+const tonight = ({ cwd }: Home, span: Pick<Span, "start" | "end">): Tonight => {
 	try {
-		const outlook = outlookOf(gitTop(cwd), process.env, start);
-		return { outlook, lines: outlookLines(outlook) };
+		return outlookOf(gitTop(cwd), process.env, span);
 	} catch (error) {
 		const why = error instanceof Error ? error.message : String(error);
 		return {
-			outlook: [],
+			...{ outlook: [], before_sleep: [] },
 			lines: [`What moves tonight cannot be told: ${why}`],
 		};
 	}
@@ -428,8 +431,8 @@ export const nightCommand: Command = {
 		{
 			...NIGHT_PROPERTIES,
 			items: schema.array(ITEM_SCHEMA),
-			/** Of `on`: what will move, and what not (night-outlook.ts). */
-			outlook: OUTLOOK_SCHEMA,
+			/** Of `on`: what will move, until when, and what not (night-outlook.ts). */
+			...TONIGHT_PROPERTIES,
 		},
 		Object.keys(NIGHT_PROPERTIES),
 	),
