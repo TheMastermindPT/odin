@@ -10,13 +10,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { waiverQuestion } from "../src/accept-gate.ts";
 import { decisionOf, planAt } from "../src/run-decision.ts";
 import { askingText } from "../src/run-host.ts";
-import {
-	accept,
-	answer,
-	EVIDENCE,
-	on,
-	recordsIn,
-} from "./helpers/accept-fixtures.mjs";
+import { accept, EVIDENCE, on, recordsIn } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
@@ -24,10 +18,10 @@ import {
 	preflightAt,
 	redAt,
 	S1,
-	short,
 	world,
 	writtenSlice,
 } from "./helpers/next-fixtures.mjs";
+import { answerTo } from "./helpers/said-yes.mjs";
 import { commonDirOf, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -37,7 +31,7 @@ afterEach(clean);
 
 /** The dialog refused a question of 2,760 characters, and was seen to at about 2,000. */
 const LIMIT = 1_600;
-const YES = "Accept without proof";
+const YES = "1. Accept without proof";
 
 const FOLDER = "packages/storefront/checkout/integration/very-long-folder-name";
 const fileOf = (n) => `${FOLDER}/part-${n % 4}/orders-and-payments.test.ts`;
@@ -64,7 +58,7 @@ const PLACE = {
 };
 const WHY = "the payment service is not on this computer";
 const textOf = (missing, why = WHY, place = PLACE) =>
-	waiverQuestion(place, missing, why).question;
+	waiverQuestion(place, missing, why).question.question;
 
 const FAILURE = "expected status paid, got pending";
 /** `missing` with the proof at `at` of a test that ran and does not pass on the commit. */
@@ -215,7 +209,7 @@ describe("odin accept --unproven with 12 missing proofs", () => {
 			expect(list).toContain(w.Y);
 			expect(list).toContain(WHY);
 
-			answer(w.dir, question.question, YES);
+			answerTo(w.dir, question, YES);
 			const done = waive(w);
 			expect(done.exitCode, JSON.stringify(done.envelope)).toBe(0);
 			const [name] = recordsIn(w.dir);
@@ -238,7 +232,7 @@ describe("odin accept --unproven with 12 missing proofs", () => {
 		() => {
 			const w = owing();
 			const { question } = waive(w).envelope.data;
-			answer(w.dir, question.question, YES);
+			answerTo(w.dir, question, YES);
 			expect(waive(w, `${WHY} yet`).exitCode).toBe(1);
 			provenAt(w, 6);
 			const other = waive(w);
@@ -253,35 +247,14 @@ describe("odin accept --unproven with 12 missing proofs", () => {
 	);
 
 	it(
-		"a yes to the long question that an older odin asked still counts",
-		() => {
-			const w = owing();
-			const { owed } = waive(w).envelope.data;
-			expect(owed).toHaveLength(COUNT);
-			const names = owed
-				.map(({ what }) => what.replace(/: no red at \w+$/, " (red)"))
-				.join(", ");
-			const old = `Slice 01-s1 of feature alpha at commit ${short(w.Y)}: no program has seen the proof of ${names}. It cannot be made here: ${WHY}. Accept the slice without it?`;
-			expect(old.length).toBeGreaterThan(LIMIT);
-			answer(w.dir, old, YES);
-			expect(waive(w, `${WHY} yet`).exitCode).toBe(1);
-			expect(waive(w).exitCode).toBe(0);
-		},
-		TIMEOUT,
-	);
-
-	it(
 		"a yes to a shortened question of the agent's own does not count, nor does a no",
 		() => {
 			const w = owing();
 			const { question } = waive(w).envelope.data;
-			answer(
-				w.dir,
-				"12 proofs are missing. Accept the slice without them?",
-				YES,
-			);
+			const own = "12 proofs are missing. Accept the slice without them?";
+			answerTo(w.dir, { ...question, header: "Proof", question: own }, YES);
 			expect(waive(w).exitCode).toBe(1);
-			answer(w.dir, question.question, "Do not accept");
+			answerTo(w.dir, question, "2. Do not accept");
 			expect(waive(w).exitCode).toBe(1);
 		},
 		TIMEOUT,

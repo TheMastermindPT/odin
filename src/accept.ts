@@ -25,7 +25,7 @@
 // what must not happen, odin#101), or a table whose red rows Odin cannot tell to be its own
 // while none fails on the commit (table-cases.ts): the question says which. The call is
 // refused with the question to ask in `data.question`; once the developer answered that
-// very question with its yes, the same call records the acceptance with the gap and the
+// very question with its yes, in a window of any worktree, the same call records the acceptance with the gap and the
 // reason (`unproven`), which `odin status` shows. A question that would be too long for the
 // dialog is a shorter one that names a file with the whole list (waiver-text.ts): that file,
 // in the git folder, is all that a refusal writes, with `--check` too, and it is removed once
@@ -49,13 +49,13 @@ import {
 	recordAcceptance,
 	type Unproven,
 } from "../skills/_shared/acceptance.mjs";
-import { approvalFile, type LastAnswer } from "../skills/_shared/approval.mjs";
+import { approvalFile, type Provenance } from "../skills/_shared/approval.mjs";
 import type { Question, ToAccept } from "../skills/_shared/bound-question.mjs";
 import {
 	type AcceptPlace,
 	missingAt,
+	type WaiverAnswer,
 	waivedBy,
-	waiverQuestion,
 } from "./accept-gate.ts";
 import { checkedAll, type Judged } from "./accept-several.ts";
 import { bothGaps } from "./accepted-gaps.ts";
@@ -194,6 +194,7 @@ const owedRefusal = (
 	place: AcceptPlace,
 	owed: readonly Missing[],
 	why: string | undefined,
+	said: WaiverAnswer | null,
 ): CommandResult => {
 	const missing = `${owed.length} proof${owed.length > 1 ? "s" : ""} missing at ${short(place.commit)}`;
 	if (why === undefined)
@@ -208,27 +209,37 @@ const owedRefusal = (
 			owed,
 		});
 	keepList(place, owed, why);
+	const { note, question } = { note: "", question: null, ...said };
 	return refusal(place.file, {
-		reason: `${missing}, and the developer has not accepted that gap: ask data.question word for word, then run this call again`,
+		reason: `${missing}, and the developer has not accepted that gap: ${note}`,
 		owed,
-		question: waiverQuestion(place, owed, why),
+		question,
 	});
 };
 
-/** What the developer accepts without, and the answer that said so. */
-type Waived = { readonly unproven: Unproven; readonly answer: LastAnswer };
+/** What the developer accepts without, and the yes that said so. */
+type Waived = { readonly unproven: Unproven; readonly answer: Provenance };
 
-/** What the developer accepts without, when they said yes to exactly that; null when
-    they did not, or nothing is missing. */
-const waivedOf = (
+/** What the developer answered to the question about exactly that gap; null when it cannot
+    be asked: no reason is given, or a proof that is missing may not be waived. */
+const saidOf = (
 	place: AcceptPlace,
 	owed: readonly Missing[],
 	why: string | undefined,
+): WaiverAnswer | null =>
+	why === undefined || owed.some((m) => m.waivable === null)
+		? null
+		: waivedBy(place, owed, why);
+
+/** What the developer accepts without, when they said yes to exactly that, else null. */
+const waivedOf = (
+	said: WaiverAnswer | null,
+	owed: readonly Missing[],
+	reason = "",
 ): Waived | null => {
-	if (why === undefined || owed.some((m) => m.waivable === null)) return null;
-	const answer = waivedBy(place, owed, why);
+	const answer = said?.answer ?? null;
 	if (answer === null) return null;
-	return { unproven: { proofs: owed.map((m) => m.name), reason: why }, answer };
+	return { unproven: { proofs: owed.map((m) => m.name), reason }, answer };
 };
 
 type Options = {
@@ -298,6 +309,7 @@ const judged = (target: Target, options: Options): Judged => {
 		commit,
 		worktree,
 		cwd,
+		hash: contract.hash,
 		approvedAt: contract.at,
 	};
 	const { owed, stop, notes, ...told } = missingAt(asked);
@@ -339,8 +351,10 @@ const decided = (
 ): CommandResult => {
 	const { file: sliceFile, commit, cwd } = place;
 	const { unproven: why, evidence } = options;
-	const waived = waivedOf(place, owed, why);
-	if (owed.length > 0 && waived === null) return owedRefusal(place, owed, why);
+	const said = saidOf(place, owed, why);
+	const waived = waivedOf(said, owed, why);
+	if (owed.length > 0 && waived === null)
+		return owedRefusal(place, owed, why, said);
 	if (options.check) return ready(place, waived);
 	const done = recordAcceptance(sliceFile, commit, cwd, {
 		evidence,

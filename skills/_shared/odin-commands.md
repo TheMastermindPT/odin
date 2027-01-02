@@ -460,8 +460,12 @@ first step. While `odin night` is on it goes on where it would stop by day, and
    AskUserQuestion with that JSON at once, unchanged; when that tool does not take it,
    ask the same words in its form. Then start
    `odin run --answer-to=<id> --answer="<their answer>"` the same way, with the id that
-   the stop printed (`data.id`), and each question with the words they chose. The id takes
-   the answer to the session that asked, from any checkout of the repository; the
+   the stop printed (`data.id`). For one question the answer is the label they picked. For
+   several it is one line for each question: its `header` or its whole text as the stop
+   printed it, then `: ` and the label, as in `Scope: Both games`. Words that they typed
+   instead go on that one line too, as they said them. Any other form is refused (exit 2)
+   before the session gets anything, and the refusal prints the lines to fill in. The id
+   takes the answer to the session that asked, from any checkout of the repository; the
    developer never has to type or see it. Never answer for them, not even with the
    recommended option. From PowerShell or cmd, an answer of more than one line goes in a
    UTF-8 file outside the repository: `odin run --answer-to=<id> --answer-file=<path>`. A
@@ -476,10 +480,10 @@ first step. While `odin night` is on it goes on where it would stop by day, and
 6. When the developer wants to change the contract during a build, let the run reach its
    next stop. Do `/odin:revise` with them here, in that worktree, and record the approval
    of every changed file before you go on: an answered session builds at once and does not
-   look at approvals. Then give the open question its answer, each question on its own
-   line with the words they chose, and as the last line, word by word:
-   `The contract changed: read the changed files again.` (Beside any other extra line no
-   choice is kept as theirs.) When the question asks to accept the slice, the answer is
+   look at approvals. Then give the open question its answer in the form of step 3, and as
+   the last line, word by word:
+   `The contract changed: read the changed files again.` (Beside any other extra line the
+   choice is not kept as theirs, or the answer is refused.) When the question asks to accept the slice, the answer is
    that changes are requested, never Accept: that commit was built under the old contract.
    When the stop is no question but the acceptance, do not accept it either, and do not
    start `odin run` yet, since the gates of the old commit still count: run

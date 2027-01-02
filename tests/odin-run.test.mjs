@@ -645,6 +645,10 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		["Which games?: Old\nNo, stop: do not use Old", "other"],
 		["Which games?: Old\nWhich games?: not Old", "other"],
 		["Old", "Old"],
+		["Which games? = Old", "Old"],
+		["Games: Old", "Old"],
+		["Games: not Old", "other"],
+		["Games = Old, but not now", "other"],
 	])(
 		"the answer %j is kept as the human answer of the worktree: %s",
 		(answer, label) => {
@@ -663,25 +667,85 @@ describe("R4 a question of a session is shown and answered where odin run runs",
 		TIMEOUT,
 	);
 
-	it(
-		"with two questions, a bare label is nobody's answer, and a named one is its own",
-		() => {
-			const pair = (question) => ({ question, options: [{ label: "Yes" }] });
-			const questions = JSON.stringify({ questions: [pair("A?"), pair("B?")] });
-			for (const [answer, kept] of [
-				["Yes", ["other", "other"]],
-				["A?: Yes\nB?: no", ["Yes", "other"]],
-				[`A?: Yes\nB?: Yes\n${CHANGED_NOTE}`, ["Yes", "Yes"]],
-				["A?: Yes\nB?: Yes\nOr rather not", ["other", "other"]],
-			]) {
-				const { w } = asked(`ODIN-QUESTION ${questions}`);
-				run(w, {
-					args: [`--answer=${answer}`],
-					during: [() => w.claude.called(2), () => w.claude.end()],
-				});
-				const { last } = humanAnswerAt(slicePath(w), w.dir, Date.now());
-				expect(last.questions.map((q) => q.answer)).toEqual(kept);
-			}
+	const options = [{ label: "Yes" }, { label: "No" }];
+	/** A session's panel of one question for each of `named`, `[question, header]`. */
+	const askedOf = (...named) => {
+		const questions = named.map(([question, header]) => ({
+			question,
+			header,
+			options,
+		}));
+		return asked(`ODIN-QUESTION ${JSON.stringify({ questions })}`).w;
+	};
+	const PAIR = [
+		["A?", "First"],
+		["B?", "0badc0de.q"],
+	];
+
+	it.each([
+		["its text", "A?: Yes\nB?: no", ["Yes", "other"]],
+		["the note after", `A?: Yes\nB?: Yes\n${CHANGED_NOTE}`, ["Yes", "Yes"]],
+		["its header", "First: No\n0badc0de.q: Yes", ["No", "Yes"]],
+		["an equals sign", "A? = Yes\n0badc0de.q = No", ["Yes", "No"]],
+		["its own words", "First: neither of them\nB?: Yes", ["other", "Yes"]],
+		["a label in words", "First: not Yes\nB?: Yes, later", ["other", "other"]],
+		["two lines", "A?: Yes\nFirst: No\nB?: Yes", ["other", "Yes"]],
+	])(
+		"with two questions, each line is the answer to the one it names: %s",
+		(_, answer, kept) => {
+			const w = askedOf(...PAIR);
+			run(w, {
+				args: [`--answer=${answer}`],
+				during: [() => w.claude.called(2), () => w.claude.end()],
+			});
+			const { last } = humanAnswerAt(slicePath(w), w.dir, Date.now());
+			expect(last.questions.map((q) => q.answer)).toEqual(kept);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["a bare label", PAIR, "Yes", "Yes"],
+		["a line of no question", PAIR, "A?: Yes\nB?: Yes\nOr not", "Or not"],
+		["a question left out", PAIR, "First: Yes", "0badc0de.q"],
+		[
+			"a header of both",
+			[PAIR[0], ["B?", "First"]],
+			"First: Yes\nB?: Yes",
+			"First: Yes",
+		],
+		[
+			"a header that is the text of the other",
+			[
+				["A?", "B?"],
+				["B?", "Last"],
+			],
+			"B?: Yes\nLast: No",
+			"A?",
+		],
+	])(
+		"with two questions, %s is refused before the session gets anything",
+		(_, questions, answer, told) => {
+			const w = askedOf(...questions);
+			const { exitCode, envelope } = run(w, { args: [`--answer=${answer}`] });
+			expect(exitCode).toBe(2);
+			expect(envelope.summary).toContain(told);
+			expect(envelope.summary).toContain("nothing was sent");
+			const form = envelope.diagnostics.filter((line) =>
+				line.endsWith(": <the label they picked, or their own words>"),
+			);
+			expect(form).toHaveLength(2);
+			expect(w.claude.calls()).toHaveLength(1);
+			expect(humanAnswerAt(slicePath(w), w.dir, Date.now()).kind).toBe("none");
+			// The question is still open, and the printed form is taken.
+			run(w, {
+				args: [
+					`--answer=${form.map((line) => line.replace(/<.*>$/, "Yes")).join("\n")}`,
+				],
+				during: [() => w.claude.called(2), () => w.claude.end()],
+			});
+			const { last } = humanAnswerAt(slicePath(w), w.dir, Date.now());
+			expect(last.questions.map((q) => q.answer)).toEqual(["Yes", "Yes"]);
 		},
 		TIMEOUT,
 	);
