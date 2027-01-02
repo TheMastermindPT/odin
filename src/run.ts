@@ -68,6 +68,7 @@ import {
 	keepAnswer,
 	lateText,
 	readAnswerOf,
+	unreadable,
 	withdrawAnswer,
 } from "./run-answer.ts";
 import { answerGiven } from "./run-answer-file.ts";
@@ -1034,6 +1035,12 @@ class Run {
 		const { words: goOn } = this.#goOn;
 		const at = { repo: this.#repo, log: this.#log, isNext, goOn };
 		const { step, asked, askedAt, tried } = checkAnswer(at, this.#call.to, now);
+		const unread = asked === null ? null : unreadable(asked, answer);
+		if (unread !== null)
+			throw new Stopped(
+				`the answer is for several questions, and ${unread.why}; nothing was sent. Give one line for each question, as below`,
+				unread.form,
+			);
 		this.#say(step, "goes on with your answer");
 		return this.#turn(
 			{ ...step, turn: tried + 1 },
