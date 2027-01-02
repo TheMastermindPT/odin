@@ -707,6 +707,17 @@ After a change of tests alone, run the changed test files; the whole suite runs 
 final candidate. This is guidance, no gate, and the merge rules
 (`review-and-integration.md`) stay as they are.
 
+**Slow checks** run once, after the reviews. A slow check takes minutes, and the contract or
+a required gate asks for it: a whole suite, a browser suite, a proof with real data. It runs
+on the candidate that survived the reviews, its delta pass included, and before that
+candidate is accepted (in fast, before the next slice builds on it). Until then it is
+`pending`, and the evidence says so. Only its moment moves: what had to pass still has to.
+Run one earlier only when a reviewer cannot judge a behavior without its result, or for a
+`needs-run:` line picked at triage. One that fails is no small point: after a fix, **Slice
+Loop** step 4 (`candidate-workflow.md`) asks for fresh checks and reviews within the round
+cap, and then the slow checks run on the new candidate. Mutation and a merge solved by hand
+keep their own rules.
+
 Once no more fixes are due, `odin next` names in a `mutation:` diagnostic the production
 files of the feature that no recorded run judged as they are now, as after a fix round, with
 the command to run. It is no step and no question: run it before validation ends. A project

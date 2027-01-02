@@ -86,6 +86,8 @@ const REWORDED_BLOCKS = [
 	[74, 74],
 	// What publish writes about dependencies (map-github-prose.test.mjs pins it).
 	[76, 76],
+	// Which checks run before a review (candidate-workflow.test.mjs pins it).
+	[246, 249],
 	[257, 265],
 	[369, 372],
 	[162, 162],
@@ -103,7 +105,7 @@ const KEPT_BLOCKS = [
 	[170, 175],
 	[179, 195],
 	[197, 198],
-	[201, 249],
+	[201, 245],
 	[273, 295],
 	[298, 301],
 	[304, 304],
