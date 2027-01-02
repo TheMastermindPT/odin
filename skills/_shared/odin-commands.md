@@ -347,6 +347,16 @@ unchanged test genuinely proves the slice (for example through a changed helper 
 fixture), the way out is a titled `Test:` line in the slice's contract (`` `title` in `file` ``);
 a whole-file `Test:` line does not clear it.
 
+Behaviour IDs start again in each feature, so tests of another slice merged after the base
+can carry this slice's IDs. A test unchanged since a commit at which the developer accepted
+another slice is that slice's, and is not asked for here. One line per slice says how many,
+and `data.other_slices` lists them. A test this slice changed after that stays owed, and so
+does one named on a `Test:` line. The acceptance does not count when its commit already
+holds work of this slice (its `Odin-Slice:` trailer, or its own acceptance). A test file
+changed before it by a commit whose trailer names no slice accepted by then, or a test that
+cannot be compared, leaves the test owed, and a line says so. So keep the trailer in every
+commit of a slice.
+
 ## The Developer's Decisions
 
 Plain `odin status` lists the developer's recorded decisions about the current feature, newest first, at most five with a count of all: `odin decide --owner human` entries, and approvals and acceptances with a human answer. Decisions of one kind that came from one answer are one row. Read these lines before you ask the developer something again. `noted` is the text the session wrote, not a quote; `last answer` is the latest answer when it was recorded, which may be to another question; typed words are never kept. `changed since`, `void`, `approved copy gone` and `replaced later` mean the decision no longer holds as it was given, and `state unclear` that this cannot be told: do not rely on it.

@@ -24,7 +24,7 @@
 //   - a higher slice that shows such a sign but has no acceptance record.
 // Any file that is no slice is a flat brief: one diagnostic, nothing owned.
 //
-// Importable: earlierSlices, evidenceSection, once, sliceNames.
+// Importable: earlierSlices, evidenceSection, once, sliceNames, slicesIn.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative } from "node:path";
@@ -110,16 +110,18 @@ const byAcceptance = (s, root, base) => {
 };
 
 /** The slice files of `dir` by number, each with the commits it was accepted at, the
-    latest first; throws when a record is broken. */
-const slicesIn = (dir, root) =>
+    latest first, and its `latest` acceptance record or null; throws when a record is
+    broken. */
+export const slicesIn = (dir, root) =>
 	readdirSync(dir)
 		.map((name) => ({ path: join(dir, name), m: SLICE_NAME.exec(name) }))
 		.filter(({ m }) => m)
 		.map(({ path, m }) => {
 			const shown = relative(root, path).replaceAll("\\", "/");
 			try {
-				const commits = acceptancesOf(path).all.map((r) => r.commit);
-				return { path, shown, number: Number(m[1]), commits };
+				const { latest, all } = acceptancesOf(path);
+				const commits = all.map((r) => r.commit);
+				return { path, shown, number: Number(m[1]), commits, latest };
 			} catch (error) {
 				throw new Error(`slice ${shown}: ${error.message}`);
 			}

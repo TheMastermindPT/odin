@@ -144,6 +144,8 @@ on tests unchanged since the base (`data.unchanged_red`). When an unchanged test
 genuinely proves the slice (for example because a changed helper or fixture drives
 it), name its title on a `Test:` line (one of the first three titled forms below,
 such as `` `title` in `file` ``); a whole-file `Test:` line does not clear it.
+A test that another slice was accepted with, and that is unchanged since, is that
+slice's and never stands for this behavior (`data.other_slices`).
 
 `odin reprove-red --support` takes a test helper inside a `src` folder only when the
 slice's own approved contract names it, on a `Test support:` line under the behavior
