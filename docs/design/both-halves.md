@@ -115,10 +115,20 @@ in memory or on disk. We looked at three ways to keep it as strict:
   both orders said `acceptable` for B, and B alone was `changes-required`. The base side has
   the same gap, where A and C may both break B.
 - **A process for each test in one copy.** Memory is clean, but files left in the copy are
-  not, and pytest still starts twenty times for ten tests. It saves the copies only.
+  not, and pytest still starts twenty times for ten tests. It saves the copies only. Putting
+  the copy back between tests does not change that: `git clean` and `git reset` trust file
+  times and the copy's own `.git`, which a test can change, and a check that reads every file
+  again costs much of what a new copy costs.
 - **A process and a clean copy for each test.** That is a call for each test, as today.
 
-So no safe form makes fewer pytest runs.
+So no safe form makes fewer pytest runs. Measured in a Python repository of 1,257 files, the
+two pytest runs were 43% of a call and the two copies 35%. Sharing all but the pytest runs
+would have saved less than half, even if putting the copy back cost nothing. The copy is
+made faster instead: git writes its files with 4 processes, about half a second for each
+copy instead of one. Ten calls took 93 s instead of 105 s on a busy computer.
+
+A call written by hand that names several pytest tests runs them together, in the order
+given. There one can pass by what another left behind, so give each a call of its own.
 
 ## Cost
 
