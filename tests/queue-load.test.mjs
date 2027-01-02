@@ -521,6 +521,24 @@ describe("odin queue, run for real", () => {
 	);
 
 	it(
+		"a --short run waits for memory too, and keeps the workers of a focused test",
+		() => {
+			const dir = temp();
+			git(dir, "init", "-q");
+			const name = "PYTEST_XDIST_AUTO_NUM_WORKERS";
+			const show = ["--", NODE, "-p", `String(process.env.${name})`];
+			const shares = { [name]: "4", ODIN_RUN_WORKERS: `${name}=4` };
+			const env = { ...ANY_ROOM, ...shares, ODIN_RUN: "1" };
+			expect(run(["--short", ...show], env, dir).stdout.trim()).toBe("4");
+			expect(run(show, env, dir).stdout.trim()).toBe("2");
+			const full = run(["--short", "--max-wait", "0", ...show], NO_ROOM, dir);
+			expect(full.status).toBe(124);
+			expect(full.stderr).toContain("waiting for memory");
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"a queue inside a queue does not look at the computer again",
 		() => {
 			const inner = `const { status } = require("node:child_process").spawnSync(process.execPath, [${JSON.stringify(ODIN)}, "queue", "--max-wait", "0", "--", process.execPath, "-e", "process.exit(5)"], { stdio: "inherit", env: { ...process.env, ODIN_QUEUE_FREE_GB: "999999" } }); process.exit(status);`;

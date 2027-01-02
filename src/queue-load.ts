@@ -15,7 +15,9 @@
 //
 // The processor decides only whether a call waits, never how many workers it gets. While
 // another queued command is at work, only the memory is looked at: the slots are there to
-// run both.
+// run both. So a short run (`--short`) beside a suite, which fills the processor by design,
+// waits for memory alone, and so does a suite beside a short run. The short runs count the
+// time they waited for room apart from the others.
 //
 // It never waits for ever. After PATIENCE_MS the command starts, in a run of odin with few
 // workers (run-load.ts), else as it was given: ten minutes outlast a build or another
@@ -29,7 +31,7 @@ import { totalmem } from "node:os";
 import { UsageError } from "./contract.ts";
 import { type Look, lookAt } from "./machine-load.ts";
 import { type Seen, Shortage } from "./queue-shortage.ts";
-import { runsBeside, showLife, type TurnPath } from "./queue-slots.ts";
+import { laneOf, runsBeside, showLife, type TurnPath } from "./queue-slots.ts";
 import { FEW_WORKERS } from "./run-load.ts";
 
 const GB = 1024 ** 3;
@@ -213,7 +215,7 @@ export const waitInSlot = (
 	return waitForComputer({
 		...wants,
 		...clock,
-		shortage: new Shortage(root, joined),
+		shortage: new Shortage(laneOf(held), joined),
 		isOfRun: env.ODIN_RUN === "1",
 		look: () => {
 			// A silent holder could lose its slot (queue-slots.ts).

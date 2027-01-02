@@ -1,8 +1,8 @@
 // test-tables.mjs: whether the table a test is run over is written out where it stands.
 // A name in it (a variable, a spread, a call) holds rows the test's own text does not show,
 // so a reader comparing that text cannot tell whether they changed (changed-tests.mjs),
-// unless the parser finds all of them in the same file (facts/js-rows.mjs, odin_facts.py
-// Rows). When in doubt a table is not literal.
+// unless the parser finds in the same file how many there are (facts/js-rows.mjs,
+// odin_facts.py Rows). When in doubt a table is not literal.
 //
 // Importable (pure): IN_TABLE, IN_BLOCK, isLiteralJsTable, isLiteralPythonMarks.
 

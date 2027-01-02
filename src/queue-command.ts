@@ -29,6 +29,11 @@
 // `--time-limit` ends a command, with all it started, that runs longer (queue-limit.ts): exit
 // 125, and no run on record.
 //
+// `--short` is for a run of at most 2 minutes, such as a few test files. It waits for no
+// heavy run, only for another short one (shortLane in queue-slots.ts), and is ended when it
+// takes longer. It keeps the workers of a focused test (run-load.ts): the heavy run beside
+// it has the rest. ODIN_QUEUE_SLOTS is for the heavy runs and changes nothing here.
+//
 // Every run that ends with an exit code is recorded in the repository's full-suite run
 // record (suite-log.ts), which `odin suite-proof` reads; a run outside git is not.
 //
@@ -59,7 +64,7 @@ import {
 	UsageError,
 } from "./contract.ts";
 import { mutationRun } from "./mutation-run.ts";
-import { timeLimitOf } from "./queue-limit.ts";
+import { shortLimitOf, timeLimitOf } from "./queue-limit.ts";
 import { type Limits, limitsIn, minutes, waitInSlot } from "./queue-load.ts";
 import { type Call, type Ended, HELD_VARIABLE, runThere } from "./queue-run.ts";
 import {
@@ -69,6 +74,7 @@ import {
 	isHolding,
 	Queue,
 	releaseSlot,
+	shortLane,
 	type Turn,
 } from "./queue-slots.ts";
 import { heavyCall } from "./run-load.ts";
@@ -77,7 +83,7 @@ import { sleep } from "./sleep.ts";
 import { recordRun, startRun } from "./suite-log.ts";
 
 const USAGE =
-	"odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
+	"odin queue [--short | --slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] (--mutation <base> | -- <command> [args...])";
 
 const GAVE_UP = 124;
 export const BROKEN = 125;
@@ -100,6 +106,8 @@ type Wanted = {
 	readonly command: Call["command"];
 	/** The folder the command runs in. */
 	readonly cwd: string;
+	/** Whether it waits for other short runs only, and has their limit. */
+	readonly isShort: boolean;
 	readonly slots: number;
 	/** In milliseconds; Infinity without --max-wait. */
 	readonly maxWait: number;
@@ -215,6 +223,30 @@ const askedOf = (
 	return { words, cwd };
 };
 
+/** The options that say how heavy a run is. */
+type Weight = {
+	readonly slots?: string;
+	readonly "time-limit"?: string;
+	readonly mutation?: string;
+};
+
+/** The slot and the limit of a short run; throws for a call that is none. */
+const shortOf = (values: Weight, { env, cwd }: Pick<At, "env" | "cwd">) => {
+	if (values.mutation !== undefined)
+		throw new UsageError(
+			"--short is no option for a mutation run, which takes longer: leave it out",
+		);
+	if (slotsOf(values.slots ?? "1", env) > 1)
+		throw new UsageError(
+			`--short runs one at a time, beside the other runs: leave out --slots ${values.slots}`,
+		);
+	return {
+		isShort: true,
+		slots: 1,
+		timeLimit: shortLimitOf(values["time-limit"], cwd),
+	};
+};
+
 /** The call `args` make in `cwd`. */
 const parse = (
 	args: readonly string[],
@@ -224,6 +256,7 @@ const parse = (
 	const { values, positionals } = parseCall(
 		split === -1 ? args : args.slice(0, split),
 		{
+			short: { type: "boolean" },
 			slots: { type: "string" },
 			"max-wait": { type: "string" },
 			"time-limit": { type: "string" },
@@ -232,9 +265,14 @@ const parse = (
 		},
 	);
 	const limits = {
-		slots: slotsOf(values.slots, env),
+		...(values.short
+			? shortOf(values, { env, cwd })
+			: {
+					isShort: false,
+					slots: slotsOf(values.slots, env),
+					timeLimit: timeLimitOf(values["time-limit"], cwd),
+				}),
 		maxWait: waitOf(values["max-wait"]),
-		timeLimit: timeLimitOf(values["time-limit"], cwd),
 		room: limitsIn(env),
 	};
 	const words = split === -1 ? undefined : args.slice(split + 1);
@@ -305,7 +343,8 @@ const waitForTurn = (
 type Taken = Extract<Turn, { held: string }>;
 
 const takeTurn = (at: At, wanted: Wanted): Taken => {
-	const { root, cwd } = at;
+	const { cwd } = at;
+	const root = wanted.isShort ? shortLane(at.root) : at.root;
 	try {
 		const queue = new Queue({ root, slots: wanted.slots });
 		const ticket = queue.join({ label: wanted.label, folder: cwd });
@@ -374,7 +413,7 @@ const codeOf = (ended: Ended, [bin]: Call["command"]): number => {
 };
 
 /** What runs: the command, and how long it may. */
-type Work = Pick<Call, "command" | "timeLimit">;
+type Work = Pick<Call, "command" | "timeLimit" | "isShort">;
 
 const runCommand = (at: At, held: string | null, work: Work) => {
 	try {
@@ -397,6 +436,22 @@ const runRecorded = (at: At, held: string | null, work: Work): number => {
 	return exit;
 };
 
+/** The command and environment with its share of the computer. A short run has that of a
+    focused test already, and gets less only when there is no room (`isSmall`). */
+const sharedCall = (
+	{ env }: At,
+	{ command, cwd, isShort }: Wanted,
+	taken: Taken | null,
+	isSmall: boolean,
+): Pick<Call, "command"> & Pick<At, "env"> => {
+	if (isShort && !isSmall) return { command, env };
+	const slots = taken?.slots ?? 1;
+	const place = { cwd, slots, isInner: taken === null, isSmall };
+	const { problem, ...call } = heavyCall({ command, env }, place);
+	if (problem !== undefined) say(problem);
+	return call;
+};
+
 const runInTurn = (at: At, wanted: Wanted): number => {
 	const [bin] = wanted.command;
 	if (findCommand(bin, at) === "")
@@ -407,18 +462,9 @@ const runInTurn = (at: At, wanted: Wanted): number => {
 	// Its share of the computer is counted when it starts, not when it joins the line, and
 	// by the slots that count for all by then.
 	const start = (taken: Taken | null, isSmall: boolean): number => {
-		const { command, env, problem } = heavyCall(
-			{ command: wanted.command, env: at.env },
-			{
-				cwd: wanted.cwd,
-				slots: taken?.slots ?? 1,
-				isInner: taken === null,
-				isSmall,
-			},
-		);
-		if (problem !== undefined) say(problem);
-		const { timeLimit } = wanted;
-		const work = { command, timeLimit };
+		const { timeLimit, isShort } = wanted;
+		const { command, env } = sharedCall(at, wanted, taken, isSmall);
+		const work = { command, timeLimit, isShort };
 		return runRecorded({ ...at, env }, taken?.held ?? null, work);
 	};
 	if (outerTurn(at) !== null) return start(null, false);
@@ -455,7 +501,7 @@ const runQueue = (
 export const queueCommand: Command = {
 	name: "queue",
 	summary:
-		"Run a heavy command (a full test suite, a mutation run, a build) when no other odin queue on this machine runs one; exits with the command's own code, or 124 to 127 when the queue failed.",
+		"Run a heavy command (a full test suite, a mutation run, a build) when no other odin queue on this machine runs one; with --short, a run of at most 2 minutes (a few test files, never a suite, a mutation run or a build) passes the heavy ones and is ended when it takes longer. Exits with the command's own code, or 124 to 127 when the queue failed.",
 	usage: USAGE,
 	judges: true,
 	dataSchema: schema.object({ state: schema.constant(NOTHING) }),

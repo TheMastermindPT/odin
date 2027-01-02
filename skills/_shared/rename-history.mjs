@@ -4,11 +4,14 @@
 // Importable: renameHistory, lastName.
 
 import { spawnSync } from "node:child_process";
+import { askOnce } from "./git-once.mjs";
 
 /** True when a commit in the history of `rev` touched the exact root path `path`. */
 const everHeld = (root, rev, path) => {
 	const args = ["log", "-1", "--format=%H", rev, "--", `:(top,literal)${path}`];
-	const res = spawnSync("git", args, { cwd: root, encoding: "utf-8" });
+	const res = askOnce(root, args, () =>
+		spawnSync("git", args, { cwd: root, encoding: "utf-8" }),
+	);
 	if (res.error || res.status !== 0)
 		throw new Error(
 			`git log failed: ${res.error?.message ?? res.stderr.trim().split("\n")[0]}`,

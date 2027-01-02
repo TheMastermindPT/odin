@@ -725,11 +725,16 @@ const resultOf = (
 	);
 	const told = [summaryOf(result), ...reason, ...unprovenOf(result, green)];
 	const { summary = told.join("; ") } = judgement;
+	// The proof record keeps the summary, so it names the config too.
+	const config = result.vitestConfig;
 	return {
 		status: "ok",
 		verdict,
 		exitCode,
-		summary,
+		summary:
+			config === undefined
+				? summary
+				: `${summary}; ran with --config ${config}`,
 		data: dataOf(result, followUps, green),
 		diagnostics: [
 			...runDiagnostics(result),

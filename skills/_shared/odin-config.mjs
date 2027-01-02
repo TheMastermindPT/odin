@@ -84,7 +84,12 @@
 // tool takes (AGENT_MODELS), in place of its agent file's own. `odin packet --mode scout`
 // and `odin config model` print it. Null when left out: the agent's own.
 //
-// Neither command runs in a shell. One that needs it (`&&`, `>`) is read like any other
+// `test_groups` lists groups of tests and the files they depend on, each `{ name, command,
+// paths, root? }`: `command` a list of words, `paths` globs from the repository root, `root`
+// the folder the command runs from, "." when left out. `odin suite-proof` says which of them
+// still hold (src/test-groups.ts). Empty when left out.
+//
+// No command here runs in a shell. One that needs it (`&&`, `>`) is read like any other
 // here, so that it stops no reader of another key: what runs, proves or shows a command
 // refuses it (shell-need.mjs commandProblem).
 //
@@ -105,7 +110,7 @@
 // AGENT_MODELS and every *_KEYS list.
 
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, posix, resolve } from "node:path";
 import { noteCheckout } from "./checkout-notes.mjs";
 import { nearestWithin } from "./edit-distance.mjs";
 import { mainCheckoutOf } from "./main-checkout.mjs";
@@ -137,6 +142,7 @@ export const TOP_KEYS = [
 	"suite",
 	"mutation",
 	"models",
+	"test_groups",
 ];
 export const ENTRY_KEYS = ["match", "runner", "root"];
 
@@ -898,6 +904,33 @@ const modelsOf = (section) => {
 	return { ...MODELS_DEFAULTS, ...section };
 };
 
+// `test_groups`: which tests depend on which files (see the header).
+export const TEST_GROUP_KEYS = ["name", "command", "paths", "root"];
+const TEST_GROUP_EXAMPLE = ` — example: ${JSON.stringify({ name: "import in the browser", command: ["pnpm", "e2e:import"], paths: ["src/import/**", "e2e/import/**"] })}`;
+const TEST_GROUP_FIELDS = [
+	["name", (v) => isWord(v) && v.trim() !== "", () => "must be a text"],
+	["command", isWordList, () => "must be a list of words"],
+	...RATCHET_FIELDS.filter(([key]) => key === "paths"),
+	...FIELDS.filter(([key]) => key === "root"),
+];
+
+/** One test group, checked, its `paths` without a leading `./`. */
+const testGroupOf = (given, i) => {
+	const at = `test_groups[${i}]`;
+	if (!isObject(given)) throw new OdinConfigError(`${at} must be an object`);
+	rejectUnknownKey(at, given, TEST_GROUP_KEYS);
+	const group = { root: ".", ...given };
+	rejectBadEntryField(at, group, TEST_GROUP_FIELDS);
+	return { ...group, paths: group.paths.map(posix.normalize) };
+};
+
+/** The checked `test_groups` list; empty when left out. */
+const testGroupsOf = (list) => {
+	if (!Array.isArray(list))
+		throw new OdinConfigError('"test_groups" must be a list');
+	return list.map(withExample(testGroupOf, TEST_GROUP_EXAMPLE));
+};
+
 /** `text` parsed as JSON; throws an OdinConfigError when it is not JSON. The parser's
     message keeps its first line up to any quoted excerpt of the text, which could
     hold a secret. One leading byte order mark, which Windows PowerShell writes, is
@@ -967,6 +1000,7 @@ export const parseOdinConfig = (text) => {
 		suite: withExample(suiteOf, SUITE_EXAMPLE)(config.suite ?? {}),
 		mutation: withExample(mutationOf, MUTATION_EXAMPLE)(config.mutation ?? {}),
 		models: withExample(modelsOf, MODELS_EXAMPLE)(config.models ?? {}),
+		test_groups: testGroupsOf(config.test_groups ?? []),
 	};
 };
 
@@ -1125,6 +1159,7 @@ export const loadOdinConfig = (root) => {
 			suite: { command: null },
 			mutation: { command: null },
 			models: { ...MODELS_DEFAULTS },
+			test_groups: [],
 		};
 	return inMain(main, () => {
 		const config = parseOdinConfig(text);

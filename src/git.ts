@@ -3,6 +3,7 @@
 // why a call failed.
 
 import { spawnSync } from "node:child_process";
+import { askOnce } from "../skills/_shared/git-once.mjs";
 
 export type GitRun = {
 	readonly ok: boolean;
@@ -14,26 +15,33 @@ export type GitRun = {
 const MAX_BUFFER = 64 * 1024 * 1024;
 
 /** `git ...args` in `cwd`, `input` on its stdin when given, `env` laid over this
-    process's environment when given; never throws. */
+    process's environment when given; never throws. With neither, a question is asked once
+    inside askingOnce (git-once.mjs). */
 export const runGit = (
 	cwd: string,
 	args: readonly string[],
 	input?: string,
 	env?: Readonly<Record<string, string>>,
 ): GitRun => {
-	const res = spawnSync("git", ["-c", "core.quotepath=off", ...args], {
-		cwd,
-		encoding: "utf-8",
-		maxBuffer: MAX_BUFFER,
-		...(input === undefined ? {} : { input }),
-		...(env === undefined ? {} : { env: { ...process.env, ...env } }),
-	});
-	return {
-		ok: res.status === 0,
-		status: res.status,
-		stdout: res.stdout ?? "",
-		stderr: (res.stderr ?? res.error?.message ?? "").trim(),
+	const all = ["-c", "core.quotepath=off", ...args];
+	const ask = (): GitRun => {
+		const res = spawnSync("git", all, {
+			cwd,
+			encoding: "utf-8",
+			maxBuffer: MAX_BUFFER,
+			...(input === undefined ? {} : { input }),
+			...(env === undefined ? {} : { env: { ...process.env, ...env } }),
+		});
+		return {
+			ok: res.status === 0,
+			status: res.status,
+			stdout: res.stdout ?? "",
+			stderr: (res.stderr ?? res.error?.message ?? "").trim(),
+		};
 	};
+	return input === undefined && env === undefined
+		? askOnce(cwd, all, ask)
+		: ask();
 };
 
 /** The first line of git's stderr, or the exit status when it printed nothing. */

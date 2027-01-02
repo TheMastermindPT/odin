@@ -42,6 +42,7 @@ import {
 	SEAM_FIT_KEYS,
 	SECRETS_KEYS,
 	SUITE_KEYS,
+	TEST_GROUP_KEYS,
 	TOP_KEYS,
 	WEEKLY_KEYS,
 	WEEKLY_STEP_KEYS,
@@ -163,6 +164,18 @@ const MODELS = closed(
 		MODELS_KEYS.map((role) => [role, schema.oneOfValues(AGENT_MODELS)]),
 	),
 );
+// Empty texts and lists, and the shape of a glob or a folder, are the parser's alone.
+const TEST_GROUP = closed(
+	"test_groups[]",
+	TEST_GROUP_KEYS,
+	{
+		name: text(),
+		command: schema.array(text()),
+		paths: schema.array(text()),
+		root: text(),
+	},
+	["name", "command", "paths"],
+);
 // The shape of a time of the day and the ranges of the numbers are the parser's alone.
 const NIGHT = closed("night", NIGHT_KEYS, {
 	offer_from: text(),
@@ -240,6 +253,7 @@ export const configSchema = (): JsonSchema => ({
 			suite: orNull(SUITE),
 			mutation: orNull(MUTATION),
 			models: orNull(MODELS),
+			test_groups: orNull(schema.array(TEST_GROUP)),
 		},
 		["version"],
 	),

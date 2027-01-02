@@ -70,8 +70,14 @@ config not named `playwright.config.*` is passed as `--config <name>` (`-c` on a
 rerun line). Vitest gets `--config <name>` too when its default config leaves the test
 out and one other `vitest*.config.*` of the folder includes it, read from their plain
 `include` and `exclude` lists. When that cannot be told, a diagnostic says so and names
-the configs; a run that collects no test in a named file says `the runner collected no
-test in <file>`, and `--config <file>` after `run` is then yours to add. A
+the configs. Run the line as it is: when its run at the base collects no test in the
+file, `odin reprove-red` asks Vitest (`vitest list`, 2.1 and later) which other config
+holds it. One does: the tests run with that one on both sides, and `ran with --config
+<file>` in the summary and a diagnostic says so. Configs named for mutation runs
+(`vitest.<name>-mutation.config.*`, `stryker`) are left out when another holds it. Several
+do, or none: `the runner collected no test in <file>` names the options, and `--config
+<file>` after `run` is then yours to add. A config that only the slice's commit has cannot
+run the base. A
 `describe("B1: ...")` title is never a test of B1: preflight
 gives a `describe title ... is not a test` diagnostic instead.
 
@@ -657,7 +663,7 @@ marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
 
 ## Heavy Commands Take Turns
 
-`odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] -- <command> [args...]`
+`odin queue [--short | --slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] -- <command> [args...]`
 runs a command when no other `odin queue` on this computer runs one, in any repository.
 With `--slots 2`, two run at once: the largest number that a running or waiting call asked
 for counts for all of them, in the order they came. Inside `odin run` one run
@@ -666,7 +672,13 @@ worker count, unless the tests must run one after the other.
 
 - **Use it for** a full test suite, a mutation run or a build: several at once slow the
   computer down until tests fail only by timeout.
-- **Not for** a focused test, a lint, `odin preflight` or `odin reprove-red`.
+- **With `--short`** for a few test files or a single spec that end within 2 minutes:
+  `odin queue --short -- pnpm vitest run tests/a.test.ts`. It passes the heavy runs, at work or
+  waiting, and waits only for another short run and for free memory. Over 2 minutes
+  (`--time-limit` can only lower that) it is ended, exit 125, no result: run it again
+  without `--short`. Never for a suite, a mutation run or a build.
+- **Not for** one quick test, a lint, `odin preflight` or `odin reprove-red`: run those
+  without the queue.
 
 Example: `odin queue --label "full suite" -- pnpm test`. The command is one program with
 its arguments; for a shell line use `-- bash -c "<line>"`.
@@ -679,6 +691,22 @@ passed on exactly that commit with a clean tree, 1 `owed` (`next` names the comm
 A written `Full suite` line proves nothing; cite `odin suite-proof`. Its summary names
 the command that ran; an uncommitted config can swap that command unseen, and the record
 cannot stop it, so check the named command.
+
+**Groups of tests.** Odin cannot guess which tests depend on which files; `test_groups` in
+`.odin/config.json` says it: `[{"name": "import in the browser", "command": ["pnpm",
+"e2e:import"], "paths": ["src/import/**", "e2e/import/**"]}]`, with `"root": "web"` when the
+command runs from a folder. Then `odin suite-proof` adds a line for each group. `holds`: it
+passed on the named commit and no file it depends on differs here. `owed`: such a file
+changed, its last run failed, or there is none; the line names the command. `cannot tell` is
+never `holds`. Dependency files, tool settings and test support that no group names count
+for every group. Another line counts and names the changed production files in no group.
+This informs only: it helps to choose what to run while you build and fix, and never stands
+in for a run that the contract or a gate requires. The whole suite still runs once at the
+end and is judged as before, since the list may have gaps.
+Propose the list when a project has several slow commands: read what each one's tests open
+and import, put the tests' own files in `paths` too, show the developer the exact JSON, and
+write it only after a yes. When a file turns up in no group, or a test broke whose group
+held, propose the missing path in the same way.
 
 `odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] --mutation <base>`
 runs `mutation.command` (`.odin/config.json`) from the repository root on the source
@@ -706,6 +734,17 @@ evidence. When a test file or its support lost or changed lines since a run that
 After a change of tests alone, run the changed test files; the whole suite runs once, on the
 final candidate. This is guidance, no gate, and the merge rules
 (`review-and-integration.md`) stay as they are.
+
+**Slow checks** run once, after the reviews. A slow check takes minutes, and the contract or
+a required gate asks for it: a whole suite, a browser suite, a proof with real data. It runs
+on the candidate that survived the reviews, its delta pass included, and before that
+candidate is accepted (in fast, before the next slice builds on it). Until then it is
+`pending`, and the evidence says so. Only its moment moves: what had to pass still has to.
+Run one earlier only when a reviewer cannot judge a behavior without its result, or for a
+`needs-run:` line picked at triage. One that fails is no small point: after a fix, **Slice
+Loop** step 4 (`candidate-workflow.md`) asks for fresh checks and reviews within the round
+cap, and then the slow checks run on the new candidate. Mutation and a merge solved by hand
+keep their own rules.
 
 Once no more fixes are due, `odin next` names in a `mutation:` diagnostic the production
 files of the feature that no recorded run judged as they are now, as after a fix round, with

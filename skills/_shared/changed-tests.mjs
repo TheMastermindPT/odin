@@ -7,15 +7,18 @@
 // A test is compared by its own text (repo-view.mjs locateIn: decorators and an `it.each`
 // table included) and by the skips, marks and tables of what encloses it (frameIn), at
 // the path its file had at the base: a test that only moved, in its file or with it, is
-// unchanged. A table that names constants of its own file is compared with the text of
-// those (`rows`), followed through the names they use. A change elsewhere (a helper, a
+// unchanged. A table is compared with the text of all it names in its own file (`rows`): the
+// constants that hold its rows, and the helpers and constants a row uses, which make what
+// the test is given. A JS/TS `for … of` that only makes the test counts as its table. A change
+// elsewhere (an import, a helper the test's body calls, a
 // fixture) is not seen, so a test proved by one is named by its title on a Test line.
 //
 // `unsure` is a test the text cannot be told for (its file cannot be scanned on a side, its
-// title stands outside a test call on both, a side holds the title more than once, its
-// table names something the file does not settle: an import, a variable set again, a
-// constant changed in place; or a loop or callback makes it): never read as unchanged. A file
-// git cannot read throws, naming the change set (degrade-distinguishes-broken).
+// title stands outside a test call on both, a side holds the title more than once, the file
+// does not show how many rows its table has: an imported one, one that a call or a loop
+// makes, a constant set again or changed in place; or another loop or callback makes the
+// test): never read as unchanged. A file git cannot read throws, naming the change set
+// (degrade-distinguishes-broken).
 //
 // Importable: sinceBase.
 

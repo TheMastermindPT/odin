@@ -129,7 +129,10 @@
 // Outside a Python run, a test file the report holds no test of (another config holds it,
 // odin#134) prints `diagnostic: the runner collected no test in <file>; ...`, which is also
 // the reason of its `not-found` tests, and a call that names no test and whose report is
-// empty reads `result: no-tests`, whatever the exit code.
+// empty reads `result: no-tests`, whatever the exit code. A Vitest run at the base that names
+// no config first asks Vitest which other config of the run folder holds the file
+// (reprove-vitest.mjs): one does, and the tests run again with it, on the commit too, with a
+// `diagnostic: ran with --config <file>: ...` line; else the line above names what to add.
 //
 // A named test (any test, in a call that names none) whose app or browser never started is a
 // set-up failure, never a red (odin#131): `result: broken: cannot be proved here: ...`. A
@@ -245,6 +248,7 @@ import {
 	unchangedLine,
 	unchangedReds,
 } from "./reprove-unchanged.mjs";
+import { secondCommand, withConfig } from "./reprove-vitest.mjs";
 import { once } from "./slice-order.mjs";
 import {
 	isFixture,
@@ -503,6 +507,11 @@ const languagePlan = (changes, sliced, { runners, language, overlay }) => {
 	return { ...plan, lines: [...plan.lines, ...notRun] };
 };
 
+/** How many processes git writes a copy's files with. The copy is the largest cost of a
+    short proof after the test itself; git uses one process below 100 files, and a git
+    older than 2.32 always. */
+const CHECKOUT_WORKERS = 4;
+
 /** Makes the empty folder `scratch` a git repository checked out at `parent`: its own
     `.git` (no hooks; the repository's objects borrowed, nothing copied), HEAD detached at
     `parent` and an index matching the files, so a test that runs git there (`git
@@ -534,6 +543,8 @@ const checkoutBase = (top, scratch, parent) => {
 		[
 			"-c",
 			"core.longpaths=true",
+			"-c",
+			`checkout.workers=${CHECKOUT_WORKERS}`,
 			`--work-tree=${scratch}`,
 			"checkout-index",
 			"-a",
@@ -995,15 +1006,20 @@ const outcomeOfLine = (runLine) =>
 const runLineOf = ({ outcome, broken }) =>
 	outcome === "broken" ? `${BROKEN_RUN}${broken}` : `result: ${outcome}`;
 
-/** The records of a run that is not Python's, each file named from the run folder
-    (fromRunRoot). A file of the run folder is one git holds there at the base or on the
-    commit. */
-const placedRecords = ({ selected, cwd, base, commit }, records) =>
-	fromRunRoot(records, selected, (path) =>
+/** The report of `run` (readReport), its records, when it is not Python's, each with its
+    file named from the run folder (fromRunRoot). A file of the run folder is one git holds
+    there at the base or on the commit. */
+const placedReport = (run) => {
+	const { reportFile, runDir, scratch, selected, cwd, base, commit } = run;
+	const read = readReport(reportFile, runDir, scratch, namedSources(run));
+	if (run.python || read.records === undefined) return read;
+	const records = fromRunRoot(read.records, selected, (path) =>
 		[base, commit].some(
 			(rev) => gitIn(cwd, ["ls-tree", "--name-only", rev, "--", path]) !== "",
 		),
 	);
+	return { ...read, records };
+};
 
 /** What follows `log:`: the report and the named tests' results (none when no test is
     named), the load failures, a whole-run diagnostic, the guard's child diagnostics and
@@ -1013,12 +1029,7 @@ const placedRecords = ({ selected, cwd, base, commit }, records) =>
     `childRecordsIncomplete`, which the verdicts read (reprove-pin.mjs, src/reprove-red.ts).
     Returns `{ outcome, report }`: the report read too, for the commit side (greenRun). */
 const runOutcome = (run) => {
-	const { reportFile, runDir, scratch } = run;
-	const read = readReport(reportFile, runDir, scratch, namedSources(run));
-	const report =
-		run.python || read.records === undefined
-			? read
-			: { ...read, records: placedRecords(run, read.records) };
+	const report = placedReport(run);
 	return {
 		outcome: judgedOutcome(run, report, judgedLoads(run, report)),
 		report,
@@ -1128,7 +1139,11 @@ const rerun = ({ top, place, build, links, python, selected, run }) => {
 		);
 		if (!python)
 			beforeLaunch({ top, scratch, runDir, tests: selected, words: run.args });
-		const code = guardedRun(links, () => runCommand(run, runDir, env));
+		const code = guardedRun(links, () => {
+			const first = runCommand(run, runDir, env);
+			const args = run.again({ runDir, scratch, env });
+			return args ? runCommand({ ...run, args }, runDir, env) : first;
+		});
 		const judged = guard
 			? importJudgement({
 					recordsDir: join(guard, "records"),
@@ -1343,6 +1358,8 @@ const prepare = (call, callerCwd, contractSupport) => {
 		place,
 		links,
 		sliceView: sliceViewOf(top, { from, commit }, config),
+		// What Vitest said of its configs, once asked (secondCommand).
+		vitest: {},
 	};
 };
 
@@ -1419,6 +1436,8 @@ const greenRun = (call, prepared) => {
 		base: commit,
 		plan: { ...plan, paths: [], removed: [], notOverlaid: [] },
 		output: `${output}.commit`,
+		// The config the base took, or none: never one of its own.
+		vitest: { ways: new Map(), ...prepared.vitest },
 	};
 	refuseUnsafeLinks(side, "the commit");
 	const failing = new Map();
@@ -1455,6 +1474,7 @@ const greenRun = (call, prepared) => {
 const launch = (call, prepared, { tag, build }) => {
 	const { top, cwd, commit, base, plan, output, python, place, links } =
 		prepared;
+	const { vitest } = prepared;
 	const named = fromRunFolder(call.tests, place);
 	mkdirSync(dirname(output), { recursive: true });
 	const log = `${output}${tag}.log`;
@@ -1463,9 +1483,12 @@ const launch = (call, prepared, { tag, build }) => {
 	const reportFile = `${output}${tag}.report`;
 	const selected = selectionOf(plan.tests, named, { place, python });
 	const fill = (arg) => fillReport(arg, reportFile);
-	const runner = call.command.flatMap((arg) =>
+	const command = call.command.flatMap((arg) =>
 		arg === "{tests}" ? selected : [fill(arg)],
 	);
+	const about = { reportFile, named, selected, python, cwd, base, commit };
+	const again = (at) =>
+		secondCommand(vitest, command, { ...about, ...at }, placedReport);
 	const env = Object.fromEntries(
 		call.env.map((pair) => {
 			const at = pair.indexOf("=");
@@ -1482,25 +1505,26 @@ const launch = (call, prepared, { tag, build }) => {
 		links,
 		python,
 		selected,
-		run: { args: runner, env, log, timeout: call.timeout },
+		run: {
+			args: withConfig(command, vitest.config),
+			env,
+			log,
+			timeout: call.timeout,
+			again,
+		},
 	});
 	return {
-		runner,
+		...about,
+		runner: withConfig(command, vitest.config),
+		ways: vitest.ways,
 		code,
 		verdict,
 		diagnostics,
 		runDir,
 		scratch,
-		reportFile,
 		log,
-		named,
-		selected,
-		python,
 		promisesReport: call.promisesReport,
 		expect: call.expect,
-		cwd,
-		base,
-		commit,
 		plan,
 		from: prepared.from,
 		notOverlaid: plan.notOverlaid,
@@ -1577,7 +1601,15 @@ const redRun = (args, call, prepared) => {
 	}
 	refuseUnsafeLinks(prepared, "this base");
 	const runOnce = (tag) => execute(call, prepared, tag).result;
-	return { ...result, ...repeated(call.repeat ?? 1, runOnce) };
+	const ran = repeated(call.repeat ?? 1, runOnce);
+	const { config, said } = prepared.vitest;
+	if (config === undefined) return { ...result, ...ran };
+	return {
+		...result,
+		...ran,
+		diagnostics: [`diagnostic: ${said}`, ...ran.diagnostics],
+		vitestConfig: config,
+	};
 };
 
 /** A refactor pin's lines (`--expect green`): `expect: green`, then its `pin:` verdict

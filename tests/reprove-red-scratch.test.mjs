@@ -1178,6 +1178,60 @@ describe("Python scratch copy and import guard (S2-scratch-copy)", () => {
 	);
 });
 
+// Red only when the copy holds every file of the base with its content: the copy's index
+// holds no file times, so `git status` reads each file again.
+const WHOLE_COPY = `import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+const git = (...args) => execFileSync("git", args, { encoding: "utf-8" });
+console.log(git("status", "--porcelain"));
+console.log("files", git("ls-files").trim().split("\\n").length);
+console.log("crlf", readFileSync("notes/n1.bat", "utf-8") === "1\\r\\n");
+process.exitCode = 1;
+`;
+
+describe("the copy of a repository with many files", () => {
+	it(
+		"is written by several git workers, and holds every file as one worker writes it",
+		() => {
+			const { repo } = baseRepo({
+				"check.mjs": WHOLE_COPY,
+				".gitattributes": "*.bat text eol=crlf\n",
+			});
+			// More than git's own limit for workers (checkout.thresholdForParallelism, 100).
+			for (let i = 0; i < 150; i += 1) put(repo, `notes/n${i}.bat`, `${i}\r\n`);
+			git(repo, "config", "core.longpaths", "true");
+			// Past Windows' 260 characters inside the copy.
+			const deep = `${"long-folder-name/".repeat(3)}${"a".repeat(180)}.txt`;
+			put(repo, deep, "deep\n");
+			git(repo, "add", "-A");
+			git(repo, "commit", "-q", "-m", "many files");
+			const tracked = git(repo, "ls-files").split("\n").length;
+			put(repo, "tests/a.test.mjs", "export {};\n");
+			const slice = commitAll(repo, "slice");
+
+			const trace = join(tempDir(), "trace.json");
+			const run = runHelper(
+				["--commit", slice, "--", NODE, "check.mjs"],
+				repo,
+				{ GIT_TRACE2_EVENT: trace },
+			);
+
+			expect(run.stderr).toBe("");
+			expect(lastLine(run.lines)).toBe("result: red");
+			const log = run.lines.find((line) => line.startsWith("log: "));
+			expect(readFileSync(log.slice("log: ".length), "utf-8")).toBe(
+				`?? tests/\n\nfiles ${tracked}\ncrlf true\n`,
+			);
+			const workers = readFileSync(trace, "utf-8")
+				.split("\n")
+				.filter((line) => line.includes('"event":"child_start"'))
+				.filter((line) => line.includes("checkout--worker"));
+			expect(workers).toHaveLength(4);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
 describe("buildScratch symlink parent and leaf guards (R2)", () => {
 	/** Stages a mode-120000 symlink entry at `path` pointing to `target`. */
 	const stageSymlink = (repo, path, target) => {

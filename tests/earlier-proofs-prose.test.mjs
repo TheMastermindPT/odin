@@ -57,7 +57,7 @@ const IMPLEMENT =
 describe("the earlier-proofs prose", () => {
 	it("implement states it at the end of Section 3 step 1, on the same line", () => {
 		expect(read("skills/implement/SKILL.md")).toContain(
-			`\n1. Run the repository's deterministic checks and the slice preflight (shared **Lanes**: \`odin preflight\` for a slice file). A \`changes-required\` or \`broken\` preflight, or a failing check, stops here: fix it before any reviewer (no fix round is spent), or stop blocked. ${IMPLEMENT}\n`,
+			`\n1. Run the repository's deterministic checks, without the slow ones, and the slice preflight (shared **Lanes**: \`odin preflight\` for a slice file). A \`changes-required\` or \`broken\` preflight, or a failing check, stops here: fix it before any reviewer (no fix round is spent), or stop blocked. ${IMPLEMENT}\n`,
 		);
 	});
 

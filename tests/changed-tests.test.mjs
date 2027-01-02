@@ -243,7 +243,6 @@ describe("sinceBase", () => {
 		["describe.each over a variable", JS_TEST, group("describe.each(ROWS)")],
 		["describe.each with a spread", JS_TEST, group("describe.each([...R])")],
 		["it.each over a variable", JS_TEST, 'it.each(ROWS)("B38: r", () => {});'],
-		["a template table", JS_TEST, `it.each\`n\n\${N}\`("B38: r", () => {});`],
 		["a for loop", JS_TEST, `for (const n of N) {\n\t${IT}\n}`],
 		["a for loop with no braces", JS_TEST, `for (const n of N)\n\t${IT}`],
 		[
@@ -324,6 +323,7 @@ describe("sinceBase", () => {
 		],
 		["a describe's", `const ROWS = [1];\n${group("describe.each(ROWS)")}`],
 		["a name it uses", `const N = [1];\nconst ROWS = [...N];\n${EACH}`],
+		["one copied", `const ROWS = [1];\nconst B = [...ROWS, 2];\n${EACH}`],
 		[
 			"one other tests read",
 			`const ROWS = [1];\nit.each(ROWS)("b", fn);\nit("c", () => { expect(go(ROWS)).toBe(ROWS[0]); });\n${EACH}`,
@@ -340,8 +340,12 @@ describe("sinceBase", () => {
 	it.each([
 		["imported", 'import { ROWS } from "./rows.mjs";'],
 		["a dynamic import", 'const ROWS = (await import("./rows.mjs")).default;'],
-		["built from an import", 'import { N } from "./n.mjs";\nconst ROWS = [N];'],
-		["built from a global", "const ROWS = [Date.now()];"],
+		["a spread import", 'import { N } from "./n.mjs";\nconst ROWS = [...N];'],
+		["a call's answer", "const ROWS = makeRows([1]);"],
+		["joined", 'import { N } from "./n.mjs";\nconst ROWS = [1].concat(N);'],
+		["made from each", "const ROWS = [1].flatMap((n) => rowsFor(n));"],
+		["one of two", "const ROWS = process.env.CI ? [go(1)] : [];"],
+		["part of a helper's", "const M = { a: go() };\nconst ROWS = M.a;"],
 		["a let", "let ROWS = [1];\nROWS = [2];"],
 		["pushed to", "const ROWS = [1];\nROWS.push(2);"],
 		["assigned into", "const ROWS = [{ n: 1 }];\nROWS[0].n = 2;"],
@@ -357,6 +361,10 @@ describe("sinceBase", () => {
 			"const ROWS = [1];\nconst B = ROWS;\nB.push(2);",
 		],
 		[
+			"changed through a copy",
+			"const ROWS = [{ n: 1 }];\nconst B = [...ROWS];\nB[0].n = 2;",
+		],
+		[
 			"hidden",
 			"const ROWS = [1];\ndescribe('g', () => { const ROWS = go(); });",
 		],
@@ -370,13 +378,147 @@ describe("sinceBase", () => {
 		TIMEOUT,
 	);
 
-	it("a function in a JS table is read too: what it names may have changed", () => {
-		const text =
-			'import { N } from "./n.mjs";\nit.each([() => N])("B38: r", fn);\n';
-		expect(toldFrom(JS_TEST, text, `${text}\n`)).toBe("unsure");
-		const own = text.replace(/^.*\n/, "const N = [1];\n");
-		expectCompared(JS_TEST, own, "\n");
-	});
+	// What one row calls or names does not hide how many rows there are. `next` is what the
+	// slice adds elsewhere in the file.
+	const expectRowsCompared = (test, text, [from, to], next) => {
+		expect(toldFrom(test, text, `${next}${text}`)).toBe("unchanged");
+		expect(text).toContain(from);
+		expect(toldFrom(test, text, text.replace(from, to))).toBe("changed");
+	};
+	const JS_CASES = `import { caseOf, queued } from "./cases.mjs";
+const KNOWN = { kept: 1 };
+const later = (by) => (world) => world.at(by);
+const CASES = [
+	["as it was", caseOf(asItWas(), 0, KNOWN)],
+	["later", caseOf(later(HOUR + 1), 1, KNOWN)],
+	["another time", caseOf((w) => w.db.write(queued("a")), 1, KNOWN)],
+];
+function asItWas() {
+	return later(0);
+}
+it.each(CASES)("B38: r", (name, one) => {});
+`;
+	const JS_NEXT =
+		'import { other } from "./cases.mjs";\nit("B39: new", () => { other(); });\n';
+	const inline = (row) => `it.each([[${row}]])("B38: r", () => {});\n`;
+
+	it.each([
+		["a row added", JS_CASES, ["];\nf", '\t["new", caseOf()],\n];\nf']],
+		["a row taken out", JS_CASES, [/\t\["later".*\n/.exec(JS_CASES)[0], ""]],
+		["what a row expects", JS_CASES, ['queued("a")), 1', 'queued("a")), 0']],
+		["a constant a row expects", JS_CASES, ["kept: 1", "kept: 2"]],
+		["a helper a row calls", JS_CASES, ["later(0)", "later(1)"]],
+		["a helper's own helper", JS_CASES, ["world.at(by)", "world.at(0)"]],
+		["a row in place", inline("caseOf(1)"), ["caseOf(1)", "caseOf(2)"]],
+		[
+			"a cell of a tagged table",
+			'it.each`n\n${caseOf(1)}`("B38: r", () => {});\n',
+			["caseOf(1)", "caseOf(2)"],
+		],
+		[
+			"a constant of the describe",
+			`describe("g", () => {\n\tconst WANT = 1;\n\t${inline("WANT")}});\n`,
+			["WANT = 1", "WANT = 2"],
+		],
+		[
+			"a constant taken apart",
+			`const { WANT } = { WANT: 1 };\n${inline("WANT")}`,
+			["WANT: 1", "WANT: 2"],
+		],
+		[
+			"a constant set again",
+			`let WANT = 1;\nWANT = 2;\n${inline("WANT")}`,
+			["WANT = 2", "WANT = 3"],
+		],
+		[
+			"a constant changed in place",
+			`const WANT = [];\nWANT.push(1);\n${inline("WANT")}`,
+			["push(1)", "push(2)"],
+		],
+		[
+			"a constant counted up",
+			`const WANT = { n: 1, m: 1 };\nWANT.n++;\n${inline("WANT")}`,
+			["WANT.n++", "WANT.m++"],
+		],
+		[
+			"a constant that loses a key",
+			`const WANT = { n: 1, m: 1 };\ndelete WANT.n;\n${inline("WANT")}`,
+			["delete WANT.n", "delete WANT.m"],
+		],
+		[
+			"a constant filled by Object.assign",
+			`const WANT = {};\nObject.assign(WANT, { n: 1 });\n${inline("WANT")}`,
+			["{ n: 1 }", "{ n: 2 }"],
+		],
+	])(
+		"a JS table with helpers in its rows: %s changes the test, a new test does not",
+		(_name, text, change) => expectRowsCompared(JS_TEST, text, change, JS_NEXT),
+		TIMEOUT,
+	);
+
+	it.each([
+		[
+			"a table with a type",
+			`const ROWS: ReadonlyArray<{ go(app: App): void }> = [{ go: caseOf(1) }];\n${EACH}\n`,
+			["caseOf(1)", "caseOf(2)"],
+		],
+		[
+			"a table as const",
+			`const ROWS = [caseOf(1)] as const;\n${EACH}\n`,
+			["caseOf(1)", "caseOf(1), caseOf(2)"],
+		],
+		["an enum", `enum Want { A = 1 }\n${inline("Want.A")}`, ["A = 1", "A = 2"]],
+	])(
+		"a TS table with helpers in its rows, %s: a row changed changes the test",
+		(_name, text, change) =>
+			expectRowsCompared(["tests/a.test.ts", "B38: r"], text, change, JS_NEXT),
+		TIMEOUT,
+	);
+
+	const LOOP = `const ROWS = [{ n: 1 }, { n: caseOf(2) }] as const;
+for (const { n } of ROWS)
+	it("B38: r", () => {});
+`;
+	const IN_GROUP = `describe("g", () => {\n\tfor (const n of [1, 2]) {\n\t\t${IT}\n\t}\n});\n`;
+	it.each([
+		["a row added to its list", LOOP, ["{ n: 1 }", "{ n: 0 }, { n: 1 }"]],
+		["a row changed", LOOP, ["caseOf(2)", "caseOf(3)"]],
+		["its head changed", LOOP, ["{ n } of", "{ n = 3 } of"]],
+		["a list in place, in a describe", IN_GROUP, ["[1, 2]", "[1, 2, 3]"]],
+	])(
+		"a test made by a loop over a list of its file, %s: changed, else unchanged",
+		(_name, text, change) =>
+			expectRowsCompared(["tests/a.test.ts", "B38: r"], text, change, JS_NEXT),
+		TIMEOUT,
+	);
+
+	it.each([
+		["a condition in it", `for (const n of [1]) if (n) ${IT}`],
+		["a condition around it", `if (x) for (const n of [1]) ${IT}`],
+		["a continue", `for (const n of [1]) {\n\tif (n) continue;\n\t${IT}\n}`],
+		["a second statement", `for (const n of [1]) {\n\tgo(n);\n\t${IT}\n}`],
+		["a loop in it", `for (const n of [1]) for (const m of n) ${IT}`],
+		["an index", `for (let i = 0; i < 2; i++) ${IT}`],
+		["entries of an import", `for (const n of Object.entries(N)) ${IT}`],
+		["a call", `for (const n of rows()) ${IT}`],
+		[
+			"a list changed later",
+			`const R = [1];\nfor (const n of R) ${IT}\nR.push(2);`,
+		],
+		[
+			"a list another loop changes",
+			`const R = [{}];\nfor (const r of R) r.n = 1;\nfor (const n of R) ${IT}`,
+		],
+		[
+			"a helper around it",
+			`const all = () => {\n\tfor (const n of [1]) ${IT}\n};`,
+		],
+	])(
+		"a test made by a loop with %s stays unsure",
+		(_name, text) =>
+			expect(toldFrom(JS_TEST, text, `${text}\n`)).toBe("unsure"),
+		TIMEOUT,
+	);
 
 	it("a told table does not hide the loop that makes the test", () => {
 		const text = `const ROWS = [1];\nfor (const n of N) ${EACH}\n`;
@@ -391,6 +533,7 @@ describe("sinceBase", () => {
 			"one other tests read",
 			"ROWS = [1]\ndef test_x():\n    assert go(ROWS)\n",
 		],
+		["one copied", "ROWS = {1: [1]}\nB = {**ROWS, 2: 3}\n"],
 	])
 		itPython(
 			`a pytest table over variables, ${name}: the same text is unchanged, another is changed`,
@@ -414,10 +557,97 @@ describe("sinceBase", () => {
 		TIMEOUT,
 	);
 
+	const PY_CASES = `import pytest
+from cases import Case, queued
+
+KNOWN = {"kept": 1}
+
+
+def after(change):
+    return lambda world: change(world)
+
+
+@frozen(True)
+class Later:
+    by = 1
+
+
+CASES = {
+    "as it was": Case(as_it_was(), 0, KNOWN),
+    "another time": Case(after(lambda w: w.db.write(queued("a"))), 1, KNOWN),
+    "later": Case(Later(HOUR + 1), 1, KNOWN),
+}
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_b38_r(world, name):
+    assert CASES[name]
+`;
+	const PY_NEXT =
+		"from cases import Other\n\n\ndef test_b39_new():\n    Other()\n";
+	const pyInline = (row) => PY_ROWS.replace("ROWS", `[${row}]`);
+	for (const [name, text, change, test = PY_FN] of [
+		["a row added", PY_CASES, ["}\n\n\n@", '    "new": Case(),\n}\n\n\n@']],
+		["a row taken out", PY_CASES, [/ {4}"later".*\n/.exec(PY_CASES)[0], ""]],
+		["what a row expects", PY_CASES, ["HOUR + 1), 1", "HOUR + 1), 0"]],
+		["a constant a row expects", PY_CASES, ['"kept": 1', '"kept": 2']],
+		["a helper a row calls", PY_CASES, ["change(world)", "None"]],
+		["a class a row makes", PY_CASES, ["by = 1", "by = 2"]],
+		["the decorator of that class", PY_CASES, ["(True)", "(False)"]],
+		["a row in place", pyInline("case(1)"), ["case(1)", "case(2)"]],
+		[
+			"a row given by keyword",
+			PY_ROWS.replace('"n", ROWS', 'argvalues=[case(1)], argnames="n"'),
+			["case(1)", "case(1), case(2)"],
+		],
+		[
+			"the ids",
+			`def name(n):\n    return 1\n\n\n${PY_ROWS.replace("ROWS", "[case(1)], ids=name")}`,
+			["return 1", "return 2"],
+		],
+		[
+			"a pytestmark's row",
+			'pytestmark = [pytest.mark.parametrize("n", [case(1)]), pytest.mark.skipif(OLD)]\n\n\ndef test_b38_r(n):\n    pass\n',
+			["case(1)", "case(2)"],
+		],
+		[
+			"a constant set in a block",
+			`try:\n    WANT = 1\nexcept OSError:\n    WANT = 2\n\n\n${pyInline("WANT")}`,
+			["WANT = 2", "WANT = 3"],
+		],
+		[
+			"a constant changed in place",
+			`WANT = []\nWANT.append(1)\n\n\n${pyInline("WANT")}`,
+			["append(1)", "append(2)"],
+		],
+		[
+			"a constant of the class",
+			`class TestR:\n    WANT = 1\n\n${pyInline("WANT").replace(/^(?=.)/gm, "    ")}`,
+			["WANT = 1", "WANT = 2"],
+			PY_TEST,
+		],
+	])
+		itPython(
+			`a pytest table with helpers in its rows: ${name} changes the test, a new test does not`,
+			() => expectRowsCompared(test, text, change, PY_NEXT),
+			TIMEOUT,
+		);
+
 	for (const [name, head] of [
 		["imported", "from rows import ROWS\n"],
 		["under a star import", "ROWS = [1]\nfrom rows import *\n"],
-		["built from an import", "from n import N\nROWS = [N]\n"],
+		["a spread import", "from n import N\nROWS = [*N]\n"],
+		[
+			"a dict with an imported one in it",
+			"from n import N\nROWS = {**N, 1: 2}\n",
+		],
+		["made from each", "ROWS = [case(n) for n in range(3)]\n"],
+		["joined", "ROWS = [case(1)] + more()\n"],
+		["a call's answer", "ROWS = cases()\n"],
+		["a list of others", "N = [case(1)]\nROWS = list(N)\n"],
+		["a product", "ROWS = product([1], [2])\n"],
+		["named like a field", "class Kept:\n    ROWS: list[int]\n"],
+		["part of a helper's", 'M = {"a": cases()}\nROWS = M["a"]\n'],
 		["set again", "ROWS = [1]\nROWS = [2]\n"],
 		["set with another", "ROWS = B = [1]\nB.append(2)\n"],
 		["added to", "ROWS = [1]\nROWS += [2]\n"],
@@ -427,6 +657,7 @@ describe("sinceBase", () => {
 		["changed in a test", "ROWS = [1]\ndef test_x():\n    ROWS.append(2)\n"],
 		["handed to a call", "ROWS = [1]\nfill(ROWS)\n"],
 		["changed through another", "ROWS = [1]\nB = ROWS\nB.append(2)\n"],
+		["changed through a copy", "ROWS = [[1]]\nB = [*ROWS]\nB[0].append(2)\n"],
 		[
 			"set in a function",
 			"ROWS = [1]\ndef f():\n    global ROWS\n    ROWS = []\n",

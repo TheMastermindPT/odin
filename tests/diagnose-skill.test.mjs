@@ -104,7 +104,7 @@ describe("diagnose gates", () => {
 			/NOT for .*research.*implement.*deep-review.*validate/,
 		);
 		expect(read("skills/research/SKILL.md")).toContain(
-			"debugging a failure whose cause is unknown — broken, failing, flaky or slower than before (diagnose)",
+			"debugging a failure of unknown cause (diagnose)",
 		);
 	});
 });

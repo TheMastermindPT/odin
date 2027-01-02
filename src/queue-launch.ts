@@ -34,7 +34,7 @@ const GRACE_MS = 2_000;
 
 const [, , base = ""] = process.argv;
 const parent = process.ppid;
-const { owner, held, command, timeLimit, cwd } = JSON.parse(
+const { owner, held, command, timeLimit, isShort, cwd } = JSON.parse(
 	readFileSync(`${base}.json`, "utf-8"),
 ) as Call;
 drop(`${base}.json`);
@@ -88,7 +88,10 @@ const guard = (pid: number): void => {
 		if (isAlone()) stop(pid, "odin queue was killed", 0);
 	}, OWNER_MS);
 	if (timeLimit === null) return;
-	const why = `it ran longer than its limit of ${timeLimit / 60_000} min (--time-limit) and was ended`;
+	const over = `it ran longer than its limit of ${timeLimit / 60_000} min`;
+	const why = isShort
+		? `${over} (--short) and was ended, so it is no short run: run it again without --short`
+		: `${over} (--time-limit) and was ended`;
 	setTimeout(() => stop(pid, why, 0), timeLimit);
 };
 

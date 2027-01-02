@@ -1,6 +1,6 @@
 ---
 name: architectural-review
-description: Run a deep, anti-slop architecture review of a module or path — quantify structural health, ingest the repo's own linters as ground truth, build a top-down entity/data-flow model, then run the slop lenses linters miss (semantic duplication, concept fragmentation, god-files, dead abstractions, test theater, boundary erosion, module security, missing abstraction, state-ownership, temporal coupling, low-cohesion, feature-envy, failure propagation, persistence health), verify every finding before triage, and write a phased polish plan to .odin/artifacts/architecture-reviews/. Use this whenever the user wants an architecture review, an anti-slop or code-health sweep of a module, a pre-1.0 hardening pass, or a post-refactor cleanup — even if they don't use the words "architectural review". Language-agnostic.
+description: "Review the architecture of a module or path in any language and write a phased cleanup plan. Use when the user wants an architecture review, a code-health or anti-slop sweep, hardening before a release, or cleanup after a refactor, even in other words. Finds what linters miss: duplicated concepts, god files, dead abstractions, tests that prove nothing, weak boundaries, unclear state ownership. NOT for reviewing a diff, branch or PR (deep-review)."
 argument-hint: "[target path: file, directory, or module — empty auto-picks the densest source root] [peers=on]"
 shell-timeout: 10
 contract:

@@ -1,6 +1,6 @@
 ---
 name: diagnose
-description: "Find and prove the root cause of a hard bug, a broken or flaky test, or a performance regression before anything is fixed: reproduce it, test competing hypotheses, narrow with probes, then fix a fast-lane change at once or route the fix on. Use when something is broken, failing, flaky, crashing or slower than before and the cause is unknown — 'why is X failing', 'this test is flaky', 'it got slow after the upgrade', 'debug this error'. NOT for understanding how working code works (research), building approved slices (implement), reviewing a change (deep-review), or auditing a candidate against its contract (validate)."
+description: "Find and prove the root cause of a bug before it is fixed. Use when something is broken, failing, flaky, crashing or slower than before and the cause is unknown: 'why is X failing', 'this test is flaky', 'it got slow after the upgrade', 'debug this error'. NOT for how working code works (research), building approved slices (implement), reviewing a change (deep-review), or auditing a candidate against its contract (validate)."
 argument-hint: "[symptom, failing command or test, or issue]"
 allowed-tools: Read, Edit, Write, Bash(*), Glob, Grep, Agent, ask_user_question, mcp__codescene__code_health_review
 shell-timeout: 10

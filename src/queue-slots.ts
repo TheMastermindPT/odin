@@ -10,6 +10,12 @@
 //                                  (queue-launch.ts), its time renewed every few seconds
 //   slot-<n>/<turn>.done           the turn is over
 //   short.json                     how long calls waited for room by now (queue-shortage.ts)
+//   short/                         a second queue with the same files and one slot, for
+//                                  `odin queue --short`
+//
+// The short runs have a folder of their own, and no mark in the files above, because every
+// Odin on the computer shares those: an older one would count a short run as a heavy one
+// and wait for it. Of the folders in here an older one reads `waiting` and `slot-<n>` only.
 //
 // Only the newest turn of a slot counts. Nobody ever deletes it: the next caller makes the
 // turn after it, and the system lets one process make that file. So two callers that find
@@ -31,8 +37,8 @@
 // This is no use of preserve-lock.ts, which refuses a second run instead of letting it
 // wait, and which trusts a pid alone.
 //
-// Importable: Queue, releaseSlot, startRun, showLife, isHolding, runsBeside, attempt, drop,
-// Holder, Turn, TurnPath.
+// Importable: Queue, releaseSlot, startRun, showLife, shortLane, laneOf, isHolding,
+// runsBeside, attempt, drop, Holder, Turn, TurnPath.
 
 import {
 	existsSync,
@@ -246,18 +252,28 @@ const dropOldTurns = (dir: Folder, turn: number): void => {
 		if (Number.parseInt(name, 10) < turn - KEPT_TURNS) drop(join(dir, name));
 };
 
-/** True when `held` is the newest turn of a slot of the queue in `root`, and runs. */
+/** The folder of the short runs in the queue of `root`. */
+export const shortLane = (root: Folder): Folder => join(root, "short");
+
+/** The folder whose line gave the turn `held`: the queue's own, or that of the short runs. */
+export const laneOf = (held: TurnPath): Folder => dirname(dirname(held));
+
+/** True when `held` is the newest turn of a slot of the queue in `root`, short runs
+    included, and runs. */
 export const isHolding = (root: Folder, held: TurnPath): boolean =>
-	resolve(dirname(dirname(held))) === resolve(root) &&
+	[root, shortLane(root)].some(
+		(lane) => resolve(laneOf(held)) === resolve(lane),
+	) &&
 	newestTurn(dirname(held)) === Number(basename(held)) &&
 	!isDone(held) &&
 	hasProcess(held, claimOf(held)) === true;
 
-/** Whether the command of another turn than `held` runs in the queue of `root` now. */
+/** Whether the command of another turn than `held` runs in the queue of `root` now, a
+    short run included. */
 export const runsBeside = (root: Folder, held: TurnPath): boolean =>
-	namesIn(root)
-		.filter((name) => SLOT.test(name))
-		.map((name) => join(root, name))
+	[root, shortLane(root)]
+		.flatMap((lane) => namesIn(lane).map((name) => join(lane, name)))
+		.filter((dir) => SLOT.test(basename(dir)))
 		.map((dir) => join(dir, String(newestTurn(dir))))
 		.some(
 			(other) =>

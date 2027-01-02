@@ -17,14 +17,21 @@
 // Every proven and owed summary names the suite command word for word (command_line): in
 // solo mode .odin/config.json is not committed, so a swapped command shows only there. In
 // a linked worktree that reads the main checkout's config, a diagnostic says so.
+//
+// With `test_groups` in the config, more diagnostics say which groups of tests still hold at
+// the commit (test-groups.ts). They change neither the exit code nor the verdict. A broken
+// call (exit 2) says nothing of them: what it names stands for every group.
 
+import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import {
+	readSuiteRuns,
 	type SuiteProof,
 	suiteProofAt,
 } from "../skills/_shared/suite-runs.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, schema } from "./contract.ts";
 import { gitTop } from "./git.ts";
+import { groupLines } from "./test-groups.ts";
 
 const USAGE = "odin suite-proof [--commit <rev>]";
 
@@ -61,13 +68,16 @@ const OUTCOME = {
 	unconfigured: { exitCode: 0, verdict: "uncertain" },
 } as const;
 
-const resultOf = (proof: Judged): CommandResult => {
+const resultOf = (root: string, proof: Judged): CommandResult => {
 	const { state, commit, command, command_line, why, run, file, next } = proof;
+	const groups = loadOdinConfig(root).test_groups;
+	const { runs } = readSuiteRuns(file);
 	return {
 		status: "ok",
 		...OUTCOME[state],
 		summary: `suite-proof: ${state}: ${why}`,
 		data: { state, commit, command, command_line, why, run, file },
+		diagnostics: groupLines(groups, runs, { root, commit }),
 		...(next === null ? {} : { next }),
 	};
 };
@@ -77,7 +87,7 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 		commit: { type: "string" },
 	});
 	requirePositionals(positionals, 0, "nothing");
-	gitTop(cwd, "suite-proof: not in a git work tree");
+	const root = gitTop(cwd, "suite-proof: not in a git work tree");
 	const proof = suiteProofAt(cwd, { commit: values.commit ?? "HEAD" });
 	if (proof.state === "broken")
 		return {
@@ -85,7 +95,7 @@ const run = (args: readonly string[], cwd: string): CommandResult => {
 			summary: `suite-proof: ${proof.why}`,
 			diagnostics: proof.problems.slice(1),
 		};
-	return resultOf(proof);
+	return resultOf(root, proof);
 };
 
 export const suiteProofCommand: Command = {
