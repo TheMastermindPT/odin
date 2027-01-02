@@ -26,8 +26,8 @@ import { join } from "node:path";
 import {
 	type AcceptanceRecord,
 	acceptancesOf,
-	governingContract,
 	hasPreflightLog,
+	staleContract,
 } from "../skills/_shared/acceptance.mjs";
 import { fixReader, type Held } from "./acceptance-fixes.ts";
 import { History, once } from "./acceptance-history.ts";
@@ -80,22 +80,6 @@ const unrecorded = (judged: Judged, history: History): Acceptance | null => {
 	if (!isApproved(slice.approval) || !isText(slice.build_branch)) return null;
 	if (history.liveOf([slice.build_branch]) === undefined) return null;
 	return hasPreflightLog(judged.abs) ? AWAITING : null;
-};
-
-/** Why the contract `record` was accepted under no longer governs, or null. */
-const contractProblem = (
-	abs: AbsPath,
-	record: AcceptanceRecord,
-): string | null => {
-	const contract = governingContract(abs);
-	if (contract.problem !== undefined) return contract.problem;
-	// The same hash can be approved again: it leaves the frontmatter out.
-	const isSame =
-		contract.hash === record.contract_hash &&
-		(contract.at ?? 0) <= Date.parse(record.recorded_at);
-	return isSame
-		? null
-		: "its contract was approved again after it was accepted";
 };
 
 type Place =
@@ -202,7 +186,7 @@ const featureReader = (
 		});
 		const voided = (reason: string) =>
 			({ state: "void", commit, reason }) as const;
-		const problem = contractProblem(judged.abs, record);
+		const problem = staleContract(judged.abs, record);
 		if (problem !== null) return voided(problem);
 		const place = placeOf(judged, commit, family(), history);
 		if ("lost" in place) return voided(place.lost);

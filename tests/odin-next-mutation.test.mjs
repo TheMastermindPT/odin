@@ -153,6 +153,43 @@ describe("the mutation run after a fix round", () => {
 	);
 
 	it(
+		"after a run on two files, only the one that changed is owed, from that run's commit",
+		() => {
+			const w = built();
+			configured(w.dir);
+			const F = fixed(w);
+			ran(w.dir, F, toolOn("src/a.mjs", "src/b.mjs"));
+			settled(w.dir, commit(w.dir, "src/b.mjs", "b2\n", "fix", FIX));
+			expect(told(w.dir)).toEqual([
+				`${OWED} src/b.mjs, ${NONE}: odin queue --mutation ${F}`,
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"tests added after a run owe nothing; one that changed is named, and owes nothing",
+		() => {
+			const w = built();
+			configured(w.dir);
+			const ONE = 'it("b", () => {\n\tb();\n});\n';
+			const T = commit(w.dir, "tests/b.test.mjs", ONE, "t", FIX);
+			ran(w.dir, T, toolOn("src/a.mjs"));
+			commit(w.dir, "tests/c.test.mjs", ONE, "t", FIX);
+			const two = ONE + ONE.replace('"b"', '"c"');
+			settled(w.dir, commit(w.dir, "tests/b.test.mjs", two, "t", FIX));
+			expect(told(w.dir)).toEqual([]);
+			// In both tests: with one old line kept, git shows only added lines.
+			const other = two.replaceAll("b()", "d()");
+			settled(w.dir, commit(w.dir, "tests/b.test.mjs", other, "t", FIX));
+			expect(told(w.dir)).toEqual([
+				`mutation: the run at ${short(T)} counts, but may now be too kind: tests/b.test.mjs changed since by more than added lines, so look at that change`,
+			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
 		"tests and documents alone owe nothing, nor does a file that only moved",
 		() => {
 			const w = built();

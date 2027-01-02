@@ -35,6 +35,19 @@ export type EarlierProof = {
 	readonly rerun?: string;
 };
 
+/** What an accepted slice of any feature takes from the slice under preflight
+    (accepted-tests.mjs). A test is `<path>::<title>`. */
+type OtherSlice = {
+	/** `<feature>/<slice file name>`. */
+	readonly slice: string;
+	/** The commit it was accepted at. */
+	readonly commit: string;
+	/** Unchanged since then: not asked for here. */
+	readonly tests: readonly string[];
+	/** Asked for here, since it cannot be told. */
+	readonly unsure: readonly { readonly test: string; readonly why: string }[];
+};
+
 export type PreflightResult = {
 	readonly outcome: "clean" | "partial" | "findings";
 	readonly base: string;
@@ -62,6 +75,8 @@ export type PreflightResult = {
 		readonly fix: string;
 	}[];
 	readonly earlierProofs: readonly EarlierProof[];
+	/** The tests found by a behavior's ID that another slice was accepted with, by slice. */
+	readonly otherSlices: readonly OtherSlice[];
 	/** How many behaviors have an own test a later slice renamed or retired. */
 	readonly ownSettled: number;
 };

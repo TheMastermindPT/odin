@@ -5,7 +5,8 @@
 // (a pin's file need only exist); a behavior with no Test line has at least one test
 // titled `<id>: …` that the slice added or changed (changed-tests.mjs; an unchanged one is
 // named in a `diagnostic:` line, one that cannot be told in an `unchecked:` line; a pin's
-// may be unchanged); every Expected-red revision resolves; every evidence
+// may be unchanged; one unchanged since another slice was accepted with it is that slice's,
+// counted in a `diagnostic:` line, accepted-tests.mjs); every Expected-red revision resolves; every evidence
 // log exists and names the slice's base or candidate. In a `.py` test file a title is a
 // definition, never a string: `def <fn>(` (with `class` lines for `A::fn`), and a
 // behavior's own tests are the functions `test_<id>` or `test_<id>_<more>` (D30, D31 of
@@ -74,6 +75,7 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { acceptedTests } from "./accepted-tests.mjs";
 import { appStartNotes } from "./app-start.mjs";
 import { sinceBase } from "./changed-tests.mjs";
 import { earlierProofs, testFilesNamed } from "./earlier-proofs.mjs";
@@ -207,8 +209,8 @@ const changedTests = (repo) =>
 	[...repo.changed].filter((path) => isTest(path) && repo.tree.has(path));
 
 /** A behavior's tests when its contract names none: the titles starting with its ID in
-    the test files the slice changed. Only changed files are searched, so the same ID in
-    another feature's tests never counts. */
+    the test files changed since the base. Another feature's tests may hold the same ID
+    (standingTests). */
 const testsById = (repo, b) =>
 	changedTests(repo).flatMap((path) =>
 		titlesIn(repo, path, b.id).map((title) => ({ title, path })),
@@ -248,14 +250,17 @@ const qualified = (repo, b, test) =>
 		: [test];
 
 /** The tests found by a behavior's ID that may stand for it: the ones the slice added or
-    changed (changed-tests.mjs), the ones left out told in `unchanged`. One
+    changed (changed-tests.mjs), the ones left out told in `unchanged`, and the ones that
+    `isOthers` says are another slice's (accepted-tests.mjs) left out too. One
     that cannot be told is kept, and listed as unchecked (`unsure`). */
-const standingTests = (repo, b, found) => {
-	const told = found.map((test) => ({
-		test,
-		shown: `${test.path} :: ${test.title}`,
-		...sinceBase(repo, test.path, test.title),
-	}));
+const standingTests = (repo, b, found, isOthers) => {
+	const told = found
+		.map((test) => ({
+			test,
+			shown: `${test.path} :: ${test.title}`,
+			...sinceBase(repo, test.path, test.title),
+		}))
+		.filter(({ test, state }) => state === "unchanged" || !isOthers(test));
 	const inState = (state) => told.filter((t) => t.state === state);
 	return {
 		tests: told.filter((t) => t.state !== "unchanged").map((t) => t.test),
@@ -292,14 +297,14 @@ const unnamedTests = (repo, b, written) =>
 /** The behavior with its tests: the contract's, or else the ones found by ID, which for a
     behavior that is no pin of either kind must be the slice's own (standingTests);
     `unnamed` says which of its Test lines do not tell one test. */
-const withTests = (repo, b) => {
+const withTests = (repo, b, isOthers) => {
 	const written = b.hasTest ? b.tests : testsById(repo, b);
 	const tests = written.flatMap((test) => qualified(repo, b, test));
 	const mayBeOld = b.hasTest || b.pin || b.refactorPin;
 	return {
 		...b,
 		unnamed: b.pin ? [] : unnamedTests(repo, b, written),
-		...(mayBeOld ? { tests } : standingTests(repo, b, tests)),
+		...(mayBeOld ? { tests } : standingTests(repo, b, tests, isOthers)),
 	};
 };
 
@@ -359,10 +364,13 @@ const settledTest = (repo, own, b, test) => {
 /** The behavior with its tests at the candidate after the slices built since (`own`). The
     tests are read from the view that still holds them all, each settled on its own. Those
     of a behavior with no Test line may be gone while one of them still passes, as without
-    later slices; `lost` holds them when none does. */
-const withSettled = (repo, own, b) => {
-	const before = withTests(own.start, b);
-	if (before.tests.length === 0) return withTests(repo, b);
+    later slices; `lost` holds them when none does. `isOthersIn(view, tip)` gives withTests'
+    `isOthers` for a view and its commit. */
+const withSettled = ({ repo, candidate, own, isOthersIn }, b) => {
+	const now = () => withTests(repo, b, isOthersIn(repo, candidate));
+	if (own === null) return now();
+	const before = withTests(own.start, b, isOthersIn(own.start, own.at));
+	if (before.tests.length === 0) return now();
 	const settled = before.tests.map((test) => settledTest(repo, own, b, test));
 	const isHeld = settled.some((s) => !s.isLost && s.notes.length === 0);
 	const isByTitle = b.hasTest || b.refactorPin;
@@ -379,11 +387,11 @@ const withSettled = (repo, own, b) => {
 };
 
 /** Findings and diagnostics for the contract's tests at the candidate, plus the
-    behaviors with the tests found by ID filled in (the re-proof plan needs them). */
-const testChecks = (repo, behaviors, own) => {
-	const resolved = behaviors.map((b) =>
-		own ? withSettled(repo, own, b) : withTests(repo, b),
-	);
+    behaviors with the tests found by ID filled in (the re-proof plan needs them). `place`
+    is withSettled's. */
+const testChecks = (place, behaviors) => {
+	const { repo } = place;
+	const resolved = behaviors.map((b) => withSettled(place, b));
 	const outcomes = resolved.flatMap((b) => [
 		...behaviorOutcomes(repo, b),
 		{
@@ -724,11 +732,17 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 		order,
 	};
 	const lineage = proofLineage(call);
+	const accepted = acceptedTests(call);
 	const tests = testChecks(
-		views.candidate,
+		{
+			repo: views.candidate,
+			candidate,
+			own: lineage.ownTests(sliceNames(options.slice, artifact)),
+			isOthersIn: (view, tip) => (test) => accepted.isOthers(view, tip, test),
+		},
 		behaviors,
-		lineage.ownTests(sliceNames(options.slice, artifact)),
 	);
+	const ofOthers = accepted.told();
 	const earlier = earlierProofs({ ...call, config, lineage, renames });
 	const findings = [
 		...tests.findings,
@@ -771,6 +785,7 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 		checks: [
 			...diagnostics,
 			...tests.diagnostics,
+			...ofOthers.notes,
 			...noRefactorDiagnostic(behaviors, views.candidate.changed),
 			...earlier.diagnostics,
 		],
@@ -783,18 +798,20 @@ const checks = (options, cwd, { root, candidate, base, config, views }) => {
 		),
 		rerunPin: rerunPin.lines,
 		earlierProofs: earlier.entries,
+		otherSlices: ofOthers.others,
 	};
 };
 
 /** The preflight of one slice as data: `{ outcome: "clean" | "partial" | "findings",
     base, candidate (full SHAs), findings, unchecked, diagnostics, reprove, reprovePin,
-    rerunPin, calls, unnamed, earlierProofs, ownSettled }`, each list without its CLI prefix
+    rerunPin, calls, unnamed, earlierProofs, otherSlices, ownSettled }`, each list without its CLI prefix
     (`finding: `, `unchecked: `, `diagnostic: `, `reprove: `, `reprove-pin: `, `rerun-pin: `);
     `reprove` and `reprovePin` name every test of one JS/TS file in one line
     (reprove-groups.mjs); `calls` is both plans with one line per test, each `{ kind, line,
     behaviors }` with the ids it proves, since the record is asked test by test; `unnamed` is `{ behavior, tests, fix }` per Test line that names several Python
     tests, `tests` their `--test` ids and `fix` what to write on the line;
-    `earlierProofs` is earlier-proofs.mjs's entries, and
+    `earlierProofs` is earlier-proofs.mjs's entries, `otherSlices` the tests found by ID that
+    are left to other accepted slices (accepted-tests.mjs `told().others`), and
     `ownSettled` counts the behaviors whose own tests a later slice renamed or retired.
     `artifact` and `evidence` paths resolve from `cwd` and are named as given. The
     optional absolute `runnerRoot` is where the re-proof lines' runners are looked

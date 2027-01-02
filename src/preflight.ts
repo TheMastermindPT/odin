@@ -6,6 +6,8 @@
 // feature that this slice lost or touched is in `earlier_proofs` (earlier-proofs.mjs):
 // lost, or touched without a Touches line, is a finding; an acknowledged touch, a rename
 // to a live test (`new_test`) and a retirement the approved contract names are partial.
+// The tests found by a behavior's ID that another slice was accepted with are in
+// `data.other_slices`, there only when there are any (accepted-tests.mjs).
 // `data.reprove` holds the red re-proof calls only; a refactor pin (`Expected red: none —
 // refactor pin`) gets `data.reprove_pin` (`odin reprove-red --expect green` calls at the
 // base) and `data.rerun_pin` (plain green runs at the candidate), and one lost at the
@@ -49,7 +51,7 @@ const VERDICT = {
 
 const LIST = schema.array(schema.string());
 
-const DATA_SCHEMA = schema.object({
+const DATA_FIELDS = {
 	outcome: schema.oneOfValues(Object.keys(VERDICT)),
 	slice_file: schema.string(),
 	slice: schema.string(),
@@ -75,7 +77,24 @@ const DATA_SCHEMA = schema.object({
 			["slice", "file", "state"],
 		),
 	),
-});
+};
+
+const DATA_SCHEMA = schema.object(
+	{
+		...DATA_FIELDS,
+		other_slices: schema.array(
+			schema.object({
+				slice: schema.string(),
+				commit: schema.string(),
+				tests: LIST,
+				unsure: schema.array(
+					schema.object({ test: schema.string(), why: schema.string() }),
+				),
+			}),
+		),
+	},
+	Object.keys(DATA_FIELDS),
+);
 
 /** The one Test Contract id of the slice file at `path`; throws for none or several. */
 const soleSliceId = (path: string): string => {
@@ -199,6 +218,9 @@ const judge = (options: ReturnType<typeof parse>, cwd: string) => {
 			reprove_pin: [...result.reprovePin],
 			rerun_pin: [...result.rerunPin],
 			earlier_proofs: result.earlierProofs.map((p) => ({ ...p })),
+			...(result.otherSlices.length === 0
+				? {}
+				: { other_slices: result.otherSlices }),
 		},
 		diagnostics: result.diagnostics,
 	};

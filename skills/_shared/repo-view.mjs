@@ -15,7 +15,7 @@
 // are queued (read in one git call per side) for the session's next call; queueTests adds
 // the ones a contract names, so one call holds every file a run asks about and no other.
 //
-// Importable: git, pathList, repoViews, resolveTestPath, locateIn, holdsIn, idsIn,
+// Importable: git, pathList, repoViews, sinceCommit, resolveTestPath, locateIn, holdsIn, idsIn,
 // titlesIn, describeTitlesIn, testTitlesIn, onlyRunTells, computedHint, frameIn,
 // queueTests.
 
@@ -257,9 +257,9 @@ const filesAt = (root, commit, paths) => {
 	return texts;
 };
 
-/** The file tree at `commit` (root-relative), a reader of its files and `prime(paths)`,
-    which reads every one of `paths` not read yet in one git call. */
-const treeAt = (root, commit) => {
+/** A reader of the files at `commit` and `prime(paths)`, which reads every one of `paths`
+    not read yet in one git call. */
+const filesOf = (root, commit) => {
 	const files = new Map();
 	return {
 		prime: (paths) => {
@@ -267,23 +267,28 @@ const treeAt = (root, commit) => {
 			for (const [path, text] of filesAt(root, commit, unread))
 				files.set(path, text);
 		},
-		located: new Map(),
-		tree: new Set(
-			pathList(root, [
-				"ls-tree",
-				"-r",
-				"-z",
-				"--name-only",
-				"--full-tree",
-				commit,
-			]),
-		),
 		sourceOf: (path) => {
 			if (!files.has(path)) files.set(path, fileAt(root, commit, path));
 			return files.get(path);
 		},
 	};
 };
+
+/** The file tree at `commit` (root-relative), with the reader of its files (filesOf). */
+const treeAt = (root, commit) => ({
+	...filesOf(root, commit),
+	located: new Map(),
+	tree: new Set(
+		pathList(root, [
+			"ls-tree",
+			"-r",
+			"-z",
+			"--name-only",
+			"--full-tree",
+			commit,
+		]),
+	),
+});
 
 /** The files among `paths` (root-relative) the facts read, in each of `views`, with that
     side's text, each side read in one git call. A file the same on both sides is parsed
@@ -334,6 +339,32 @@ const renamesOf = (root, base, candidate) => {
 	for (let at = 0; at < words.length; at += 3)
 		renames.set(words[at + 2], words[at + 1]);
 	return renames;
+};
+
+/** `view`, the files at the commit `tip`, for changed-tests.mjs with `commit`, an older one,
+    in place of its base. Only the test files that `view` counts as changed can be asked
+    about. One `git diff` tells where each was at `commit`, and one call reads them all. */
+export const sinceCommit = (root, view, { commit, tip }) => {
+	const words = diffPaths(root, ["-M", "--name-status"], commit, tip);
+	const added = new Set();
+	const renames = new Map();
+	for (let at = 0; at < words.length; ) {
+		const [status, path, to] = words.slice(at, at + 3);
+		const isRename = status.startsWith("R");
+		if (isRename) renames.set(to, path);
+		if (status === "A") added.add(path);
+		at += isRename ? 3 : 2;
+	}
+	const tests = [...view.changed].filter((p) => isTest(p) && view.tree.has(p));
+	const tree = new Set(
+		tests
+			.filter((path) => !added.has(path))
+			.map((path) => renames.get(path) ?? path),
+	);
+	const base = { ...filesOf(root, commit), tree, facts: view.facts };
+	base.prime([...tree]);
+	view.facts.queue(() => factsFiles([base], [...tree]));
+	return { ...view, base, renamedFrom: () => renames };
 };
 
 /** The candidate's and the base's trees, each with the files the slice changed,

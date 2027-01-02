@@ -104,6 +104,11 @@ export declare const governingContract: (artifact: string) =>
 			readonly changes: readonly string[];
 			readonly hash?: undefined;
 	  };
+/** Why the contract that `record` was made under no longer governs, or null. */
+export declare const staleContract: (
+	artifact: string,
+	record: AcceptanceRecord,
+) => string | null;
 export declare const hasPreflightLog: (artifact: string) => boolean;
 export declare const preflightLogs: (artifact: string) => string[];
 export declare const isAncestor: (

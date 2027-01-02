@@ -23,8 +23,8 @@
 // A record that cannot be read, has another shape, or ties with another throws: it is
 // broken, never read as no record (degrade-distinguishes-broken).
 //
-// Importable: planAcceptance, recordAcceptance, acceptancesOf, governingContract, hasPreflightLog,
-// preflightLogs, acceptanceProblem, isAncestor (git answers through commit-marks.mjs's git).
+// Importable: planAcceptance, recordAcceptance, acceptancesOf, governingContract, staleContract,
+// hasPreflightLog, preflightLogs, acceptanceProblem, isAncestor (git answers through commit-marks.mjs's git).
 
 import {
 	lstatSync,
@@ -164,6 +164,20 @@ export const governingContract = (artifact) => {
 	if (hash === undefined)
 		throw new Error(`approved copy without a content hash: ${seen.copy}`);
 	return { hash, at: sidecarTime(seen.copy) };
+};
+
+/** Why the contract that the slice file `artifact` was accepted under, by `record`, no
+    longer governs, or null. Throws when that cannot be told. */
+export const staleContract = (artifact, record) => {
+	const contract = governingContract(artifact);
+	if (contract.problem !== undefined) return contract.problem;
+	// The same hash can be approved again: it leaves the frontmatter out.
+	const isSame =
+		contract.hash === record.contract_hash &&
+		(contract.at ?? 0) <= Date.parse(record.recorded_at);
+	return isSame
+		? null
+		: "its contract was approved again after it was accepted";
 };
 
 // ---- evidence of a build ----

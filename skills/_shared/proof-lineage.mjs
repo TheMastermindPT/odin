@@ -470,8 +470,8 @@ export const proofLineage = ({ order, views, ...call }) => {
 	};
 
 	/** What later slices made of the own tests of the slice known by `names`: `{ start,
-	    settle(test) }`, `start` the view of the slice as it was before them and `settle` as
-	    settleLost. Null when no line of theirs renames or retires one. */
+	    at, settle(test) }`, `start` the view of the slice as it was before them, at the
+	    commit `at`, and `settle` as settleLost. Null when no line of theirs renames or retires one. */
 	const ownTests = (names) => {
 		if (laterSlices().length === 0) return null;
 		const counted = ranges.inOrder(later().counted);
@@ -481,6 +481,7 @@ export const proofLineage = ({ order, views, ...call }) => {
 		const end = ownSpans(ctx)[0]?.candidate ?? first.since;
 		return {
 			start: repoViews(root, base, end, views.candidate.facts).candidate,
+			at: end,
 			settle: (test) => {
 				const settled = settledBy(ctx, test, names, counted);
 				return settled?.why ? null : settled;
