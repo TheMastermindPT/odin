@@ -295,7 +295,10 @@ names the tests that are not proven (at most five): judge each test by `data.tes
 others keep their proof.
 Tests with another base, runner, run folder or option are in lines of their own, and so
 is each file and each pytest test. Never join those by hand: a pytest test beside others
-can pass only by what another one left behind, in either order.
+can pass only by what another one left behind, in either order. So a Python call that names
+more than one test, two cases of one table included, is broken: nothing runs, nothing is
+recorded, and the call to make for each test is printed. To prove a whole table, name its
+function once.
 An option (`--support`, `--env`, `--timeout`) goes on the whole line, and first, before
 `--commit`: behind `--` it goes to the test runner. A build goes into the command, which
 is what follows `--`. When the file does not load because it imports a new helper, every test of it needs that

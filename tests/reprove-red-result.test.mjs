@@ -24,11 +24,11 @@ import {
 	jsReportMissing,
 	jsWhole,
 	noTests,
-	PY_X,
 	PY_Y,
 	pyConftestRed,
 	pyImportRed,
 	pyInternalError,
+	pySeveral,
 	pyUncertain,
 	unknownOption,
 	unknownRevision,
@@ -90,10 +90,7 @@ describe("runReproveRed and formatReproveRed", () => {
 		() => {
 			expect(resultOf(pyUncertain())).toMatchObject({
 				outcome: "red (import)",
-				tests: [
-					{ id: PY_X, bucket: "failed-import" },
-					{ id: PY_Y, bucket: "unavailable" },
-				],
+				tests: [{ id: PY_Y, bucket: "unavailable" }],
 			});
 			expect(resultOf(pyInternalError())).toMatchObject({
 				outcome: "broken",
@@ -118,6 +115,23 @@ describe("runReproveRed and formatReproveRed", () => {
 			expect(() => resultOf(unknownOption())).toThrow(
 				"unknown option: --bogus",
 			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"the CLI prints a refused call's reason and the calls to make instead on stderr",
+		() => {
+			const s = pySeveral();
+			const cli = runHelper(s.args, s.repo);
+			expect(cli.status).toBe(2);
+			expect(cli.stdout).toBe("");
+			const [why, ...calls] = cli.stderr.trimEnd().split("\n");
+			expect(why).toMatch(
+				/^reprove-red: broken: a Python call proves one test/,
+			);
+			expect(calls).toHaveLength(2);
+			expect(calls[1]).toContain(`--test ${PY_Y} -- `);
 		},
 		TEST_TIMEOUT,
 	);

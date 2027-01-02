@@ -20,6 +20,8 @@ export const JS_TEST = "tests/a.test.mjs";
 export const JS_ID = `${JS_TEST}::b1 adds`;
 export const PY_X = "tests/test_x.py::test_b1_x";
 export const PY_Y = "tests/test_y.py::test_b2_y";
+export const PW_X = "e2e/x.spec.ts::b1 x";
+export const PW_Y = "e2e/y.spec.ts::b2 y";
 
 /** A JUnit report holding `cases` (testcase elements). */
 export const junit = (cases) =>
@@ -67,6 +69,8 @@ const GREEN_REPORT = junit(
 		jsCase("b1 adds"),
 		'<testcase classname="tests.test_x" name="test_b1_x"/>',
 		'<testcase classname="tests.test_y" name="test_b2_y"/>',
+		'<testcase classname="e2e/x.spec.ts" name="b1 x"/>',
+		'<testcase classname="e2e/y.spec.ts" name="b2 y"/>',
 	].join(""),
 );
 
@@ -219,12 +223,56 @@ export const pyImportRed = () =>
 
 /** A conftest importing what the slice adds stopped pytest (exit 4, no report). */
 export const pyConftestRed = () =>
-	pySlice([PY_X, PY_Y], { code: 4, log: conftestLog(MISSING_TOOLS) });
+	pySlice([PY_X], { code: 4, log: conftestLog(MISSING_TOOLS) });
 
-/** pytest stopped while collecting test_x (the slice's import), so test_y never ran:
-    test_x reads `failed-import`, test_y `unavailable`. */
+/** A Python call that names several tests, which is refused before anything runs. */
+export const pySeveral = (names = [PY_X, PY_Y]) =>
+	pySlice(names, { code: 1, report: junit("") });
+
+/** A Playwright JSON report of a run that stopped on `errors` before any test. */
+export const stoppedReport = (...errors) =>
+	JSON.stringify({ config: { rootDir: "{cwd/}" }, suites: [], errors });
+
+/** Playwright stopped on x.spec.ts (an import of what the slice adds), so y.spec.ts never
+    ran: the first reads `failed-import`, the second `unavailable`. Given only y.spec.ts, it
+    runs that: exit `code` with the report `text`, or none when undefined (odin#69). */
+export const pwApart = (code, text) => {
+	const { repo, commit } = sliceRepo({
+		"tools/x.ts": "export const foo = 1;\n",
+		"e2e/x.spec.ts": 'import "../tools/x";\ntest("b1 x", () => {});\n',
+		"e2e/y.spec.ts": 'test("b2 y", () => {});\n',
+	});
+	const report = stoppedReport({
+		message:
+			"Error: Cannot find module '../tools/x'\nRequire stack:\n- {cwd/}/e2e/x.spec.ts",
+		location: { file: "{cwd/}/e2e/x.spec.ts", line: 1, column: 1 },
+	});
+	const apart =
+		text === undefined
+			? join(tempDir(), "absent.report")
+			: tempFile("apart.report", text);
+	return {
+		repo,
+		args: [
+			"--commit",
+			commit,
+			...[PW_X, PW_Y].flatMap((id) => ["--test", id]),
+			...recorder(repo, { code: 1, report, fill: true }),
+			"--apart",
+			"x.spec.ts",
+			apart,
+			String(code),
+		],
+	};
+};
+/** The report of y.spec.ts run alone. */
+export const pwCase = (body = "") =>
+	junit(`<testcase classname="e2e/y.spec.ts" name="b2 y">${body}</testcase>`);
+
+/** pytest stopped while collecting test_x (the slice's import), a file the command names
+    itself, and test_y, the named test, never ran: `unavailable` under `red (import)`. */
 export const pyUncertain = () =>
-	pySlice([PY_X, PY_Y], {
+	pySlice([PY_Y], {
 		code: 2,
 		report: collectionReport(["tests.test_x"], MISSING_TOOLS),
 	});
@@ -248,22 +296,6 @@ export const pyWhole = (passed) => {
 	return { repo, args: ["--commit", commit, ...recorder(repo, run)] };
 };
 
-/** pyUncertain where pytest, given only test_y's file, runs it: exit `code` with
-    `cases`, or no report when `cases` is undefined (odin#69). */
-export const pyApart = (code, cases) => {
-	const scenario = pyUncertain();
-	const at = scenario.args.indexOf("--code");
-	// No cases: the runner writes no report at all.
-	const report =
-		cases === undefined
-			? join(tempDir(), "absent.xml")
-			: tempFile("apart.xml", junit(cases));
-	scenario.args.splice(at, 0, "--apart", "test_x.py", report, String(code));
-	return scenario;
-};
-export const PY_Y_CASE = (body = "") =>
-	`<testcase classname="tests.test_y" name="test_b2_y" file="tests/test_y.py">${body}</testcase>`;
-
 /** pyUncertain on a slice that also adds the support file `tests/helpers.py`, which the
     call overlays with `--support` (odin#6). */
 export const pyUncertainSupport = () => {
@@ -271,13 +303,13 @@ export const pyUncertainSupport = () => {
 		...PY_SLICE,
 		"tests/helpers.py": "stub = 1\n",
 	});
-	const tests = [PY_X, PY_Y].flatMap((id) => ["--test", id]);
 	return {
 		repo,
 		args: [
 			"--commit",
 			commit,
-			...tests,
+			"--test",
+			PY_Y,
 			"--support",
 			"tests/helpers.py",
 			...recorder(repo, {
@@ -291,14 +323,6 @@ export const pyUncertainSupport = () => {
 /** pytest's internal error (exit 3): a broken run line. */
 export const pyInternalError = () =>
 	pySlice([PY_X], { code: 3, report: junit("") });
-
-/** pytest stopped while collecting test_x (the slice's import) and test_y, the only
-    named test, never ran: every named test `unavailable` under a `red (import)` run. */
-export const pyOnlyUnavailable = () =>
-	pySlice([PY_Y], {
-		code: 2,
-		report: collectionReport(["tests.test_x"], MISSING_TOOLS),
-	});
 
 /** A refactor pin's call on a slice that changes `src/` only: the named test is committed
     at the base and the slice never touches it; the runner exits `code` with `report`. */

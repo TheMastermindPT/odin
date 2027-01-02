@@ -1,7 +1,7 @@
 // reprove-follow-up.ts: the runs `odin reprove-red` adds after a `red (import)` run that
 // left named tests `unavailable` (odin#69). The runner stopped on one file's import red
-// before it reached the others (pytest stops at a collection error), so the named tests
-// of each other file are re-proved in a run of their own: the call `data.rerun` would
+// before it reached the others (Playwright at a spec it cannot load; a Python call names one
+// test), so the named tests of each other file get a run of their own: the call `data.rerun` would
 // list, made for every unavailable test of that file at once. One round only, and never
 // for a refactor pin (`--expect green`): its `data.rerun` calls stay for the caller.
 // At most FOLLOW_UP_CAP files run; the rest keep their `data.rerun` calls and are named.

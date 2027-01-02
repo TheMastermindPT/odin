@@ -216,6 +216,7 @@ import {
 	GIT_LOCATION,
 	parseArgs,
 	ReproveUsageError,
+	refuseSeveral,
 } from "./reprove-args.mjs";
 import {
 	casesOf,
@@ -1555,14 +1556,17 @@ export const NO_SLICE = {
 /** A call read and checked once: `red()` runs it at the base (runReproveRed), `green()`
     runs the same tests on the commit itself (greenRun). One after the other.
     `contractSupport` (a commit's sha in, approvedSupport's answer out) is the caller's
-    reader of the `Test support:` lines the slice's approved contract holds. */
+    reader of the `Test support:` lines the slice's approved contract holds; `typed` are
+    the words the caller was given, when `args` are not those. */
 export const openReprove = ({
 	args,
 	cwd,
+	typed = args,
 	contractSupport = () => NO_SLICE,
 }) => {
 	const call = parseArgs(args);
 	const prepared = prepare(call, cwdPath(cwd), contractSupport);
+	if (prepared.python) refuseSeveral(call, typed);
 	return {
 		red: () => redRun(args, call, prepared),
 		green: () => greenRun(call, prepared),
@@ -1658,7 +1662,9 @@ if (isMain(import.meta.url)) {
 	} catch (error) {
 		// A broken call never prints a result (degrade-distinguishes-broken).
 		const detail = String(error?.message ?? error).split("\n")[0];
-		process.stderr.write(`reprove-red: broken: ${detail}\n`);
+		process.stderr.write(
+			lines([`reprove-red: broken: ${detail}`, ...(error?.detail ?? [])]),
+		);
 		process.exitCode = 2;
 	}
 }

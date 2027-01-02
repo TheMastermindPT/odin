@@ -2,11 +2,12 @@
 // the rest as the command), and the report placeholders the command may hold. A call the
 // parser rejects throws ReproveUsageError, so a caller can print its usage.
 //
-// Importable: parseArgs, ReproveUsageError, fillReport (a word with the report's path
-// filled in) and GIT_LOCATION (the variables that point git at a repository, which the
-// runner never gets, in any case).
+// Importable: parseArgs, refuseSeveral, ReproveUsageError, fillReport (a word with the
+// report's path filled in) and GIT_LOCATION (the variables that point git at a repository,
+// which the runner never gets, in any case).
 
 import { repeatCount } from "./reprove-repeat.mjs";
+import { shellLine } from "./shell-word.mjs";
 
 // The variables that point git at a repository. The runner runs in the scratch copy, so a
 // test that runs git there must find the scratch repository, never the caller's (a git
@@ -40,11 +41,42 @@ export const fillReport = (arg, path) =>
 	);
 
 /** A call the argument parser rejects (an unknown option, a missing or bad value, a
-    missing commit or command): broken like any other broken call, named so a caller can
-    print its usage. */
+    missing commit or command), or one refuseSeveral does: broken like any other broken
+    call, named so a caller can print its usage. `detail` lines say what to do instead. */
 export class ReproveUsageError extends Error {
 	name = "ReproveUsageError";
+	constructor(message, detail = []) {
+		super(message);
+		this.detail = detail;
+	}
 }
+
+/** The most calls refuseSeveral writes out. */
+const CALLS_SHOWN = 5;
+
+/** Refuses a Python call that names more than one test, a case of a table counting as one:
+    they would run in one process, where a test can pass only by what another left behind.
+    `typed` are the caller's words, from which the calls to make instead are written. */
+export const refuseSeveral = ({ tests }, typed) => {
+	const ids = new Map(
+		tests.map(({ path, name, id }) => [`${path}::${name}`, id]),
+	);
+	if (ids.size < 2) return;
+	const end = typed.indexOf("--");
+	// Before `--` every option is followed by its value.
+	const kept = typed
+		.slice(0, end)
+		.filter((_, at, own) => own[at - (at % 2)] !== "--test");
+	const callOf = (id) => [...kept, "--test", id, ...typed.slice(end)];
+	const detail = [...ids.values()]
+		.slice(0, CALLS_SHOWN)
+		.map((id) => `odin reprove-red ${shellLine(callOf(id))}`);
+	const more = ids.size - detail.length;
+	if (more > 0)
+		detail.push(`and ${more} more: the same call for each other test`);
+	const why = `a Python call proves one test and this one names ${ids.size}: run together, a test can pass only by what another left behind, so make a call for each`;
+	throw new ReproveUsageError(why, detail);
+};
 
 /** One `--test <path>::<name>` value as `{ path, name, id }`. */
 const parseTest = (value) => {

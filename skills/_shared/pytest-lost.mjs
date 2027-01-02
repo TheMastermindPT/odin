@@ -204,11 +204,12 @@ const spelled = ({ commitFiles, baseFiles }, path) =>
 const CHECK_ALL =
 	"check each --test against what pytest --collect-only prints on the commit";
 
-/** Why the tests pytest did not find are not there: the first one, as the call names it, and
-    its cause, with a count of the rest. `lost` are the ids it says are not found, from the copy's top; `noFile` the
-    ones whose file is not there, as given. `run` is reprove-red.mjs's with `trees` (both
-    revisions read) and `prefix`, its run folder from the copy's top. An id that is none of
-    the named tests' (a console that cannot write a name changes it) gives no cause. */
+/** Why the named test, the only one a Python call has, was not found: as the call names it,
+    and its cause. `lost` are the ids pytest says are not found, from the copy's top;
+    `noFile` the ones whose file is not there, as given. `run` is reprove-red.mjs's with
+    `trees` (both revisions read) and `prefix`, its run folder from the copy's top. An id
+    that is not the named test's (a console that cannot write a name changes it) gives no
+    cause. */
 export const lostCause = (run, { lost, noFile }) => {
 	const lostKeys = new Set(lost.map(keyOf));
 	const noFileKeys = new Set(noFile.map(keyOf));
@@ -216,21 +217,14 @@ export const lostCause = (run, { lost, noFile }) => {
 		[name, name.split("[")[0]].some((n) =>
 			lostKeys.has(keyOf(`${path}::${n}`)),
 		);
-	const told = run.named.flatMap((test) => {
-		const at = posix.join(run.prefix, test.path);
-		const placed = { path: spelled(run.trees, at), name: test.name };
-		const id = `${placed.path}::${test.name}`;
-		if (isLost(at, test))
-			return [() => `ERROR: not found: ${id}; ${missingTest(run, placed)}`];
-		return noFileKeys.has(keyOf(`${test.path}::${test.name}`))
-			? [
-					() =>
-						`ERROR: file or directory not found: ${id}; ${missingFile(run, placed)}`,
-				]
-			: [];
-	});
-	const [first] = told;
-	if (first === undefined) return CHECK_ALL;
-	const more = told.length - 1;
-	return more > 0 ? `${first()} (and ${more} more not found)` : first();
+	const [test] = run.named;
+	if (test === undefined) return CHECK_ALL;
+	const at = posix.join(run.prefix, test.path);
+	const placed = { path: spelled(run.trees, at), name: test.name };
+	const id = `${placed.path}::${test.name}`;
+	if (isLost(at, test))
+		return `ERROR: not found: ${id}; ${missingTest(run, placed)}`;
+	return noFileKeys.has(keyOf(`${test.path}::${test.name}`))
+		? `ERROR: file or directory not found: ${id}; ${missingFile(run, placed)}`
+		: CHECK_ALL;
 };

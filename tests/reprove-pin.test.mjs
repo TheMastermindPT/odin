@@ -28,7 +28,7 @@ import {
 	noTests,
 	PY_Y,
 	pyInternalError,
-	pyOnlyUnavailable,
+	pyUncertain,
 	pyUntouchedPin,
 } from "./fixtures/reprove-red-scenarios.mjs";
 import { validate } from "./helpers/json-schema.ts";
@@ -217,7 +217,7 @@ describe("A2: reprove-red --expect green", () => {
 	it(
 		"a named test unavailable: uncertain, exit 0, a ready --expect green call to re-run it",
 		() => {
-			const s = expecting("green", pyOnlyUnavailable());
+			const s = expecting("green", pyUncertain());
 			const { status, env, data } = judged(s);
 			expect(status).toBe(0);
 			expect(env.verdict).toBe("uncertain");

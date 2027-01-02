@@ -1467,14 +1467,28 @@ process.exit(Number(opt("--code")));
 			fault === undefined ? "" : `<failure message="${fault}"/>`
 		}</testcase>`;
 
-	/** The result lines for `names` on a Python slice whose runner copies `report`, exit 1. */
-	const namedRun = (names, report, files = ["tests/test_ok.py"]) => {
-		const { repo, slice } = sliceRepo(files);
-		return pyRun(repo, slice, {
-			names,
-			runner: ["--copy", report, "--junitxml={report}", "--code", "1"],
-		});
+	/** A call for each of `names`, since a Python call names one test, read as one run: the
+	    lines of all, and the last one's status. */
+	const pyRuns = ({ repo, slice }, names, runner) => {
+		const runs = names.map((name) =>
+			pyRun(repo, slice, { names: [name], runner }),
+		);
+		return {
+			...runs.at(-1),
+			lines: runs.flatMap((run) => run.lines),
+			stdout: runs.map((run) => run.stdout).join(""),
+		};
 	};
+
+	/** The result lines for `names` on a Python slice whose runner copies `report`, exit 1. */
+	const namedRun = (names, report, files = ["tests/test_ok.py"]) =>
+		pyRuns(sliceRepo(files), names, [
+			"--copy",
+			report,
+			"--junitxml={report}",
+			"--code",
+			"1",
+		]);
 
 	it(
 		"B1: a named .py test is found by its dotted classname, file path and function, with or without classes",
@@ -1768,20 +1782,15 @@ process.exit(Number(opt("--code")));
 	it(
 		"B4: when the run line of a Python run is broken, a named test the report lacks reads unavailable",
 		() => {
-			const { repo, slice } = sliceRepo(["tests/test_ok.py"]);
+			const s = sliceRepo(["tests/test_ok.py"]);
 			const X = "tests/test_broken.py::test_b3_x";
 			const ADD = "tests/test_ok.py::test_b1_add";
 			const captured = (report, code) =>
-				pyRun(repo, slice, {
-					names: [X, ADD],
-					runner: [
-						"--copy",
-						report,
-						"--junitxml={report}",
-						"--code",
-						String(code),
-					],
-				});
+				pyRuns(
+					s,
+					[X, ADD],
+					["--copy", report, "--junitxml={report}", "--code", String(code)],
+				);
 			const LOAD_REASON =
 				"ImportError: cannot import name 'missing' from 'demo' (<root>\\src\\demo\\__init__.py)";
 			const LOAD = [

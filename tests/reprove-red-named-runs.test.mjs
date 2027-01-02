@@ -60,20 +60,17 @@ const logOf = (run) => run.lines.find((line) => line.startsWith("log: "));
 
 describe("reprove-red calls that name tests", () => {
 	it(
-		"a Python run that names tests expands {tests} to their pytest node ids only",
+		"a Python run that names a test expands {tests} to its pytest node id only",
 		() => {
 			const s = sliceOf(["tests/test_a.py", "tests/test_b.py"]);
-			const named = namedRun(s, [
+			for (const id of [
 				"tests/test_a.py::test_b1_x",
 				"tests/test_a.py::TestK::test_y[1]",
-			]);
-			expect.soft(named.stderr).toBe("");
-			expect
-				.soft(named.tests)
-				.toEqual([
-					"tests/test_a.py::test_b1_x",
-					"tests/test_a.py::TestK::test_y[1]",
-				]);
+			]) {
+				const named = namedRun(s, [id]);
+				expect.soft(named.stderr).toBe("");
+				expect.soft(named.tests).toEqual([id]);
+			}
 			const whole = namedRun(s, []);
 			expect.soft(whole.tests).toEqual(["tests/test_a.py", "tests/test_b.py"]);
 		},
@@ -98,9 +95,9 @@ describe("reprove-red calls that name tests", () => {
 	it(
 		"two calls on one pair naming different tests keep separate logs; the same tests in any order share one",
 		() => {
-			const s = sliceOf(["tests/test_a.py", "tests/test_b.py"]);
-			const a = "tests/test_a.py::test_a";
-			const b = "tests/test_b.py::test_b";
+			const s = sliceOf(["tests/a.test.mjs", "tests/b.test.mjs"]);
+			const a = "tests/a.test.mjs::a";
+			const b = "tests/b.test.mjs::b";
 			const first = logOf(namedRun(s, [a]));
 			const second = logOf(namedRun(s, [b]));
 			expect.soft(first).toMatch(/-[0-9a-f]{8}\.log$/);

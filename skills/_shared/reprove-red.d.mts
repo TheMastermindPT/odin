@@ -143,8 +143,10 @@ export type ReproveResult = {
 		| { readonly outcome: "broken"; readonly broken: string }
 	);
 
-/** A call the argument parser rejects. */
-export declare class ReproveUsageError extends Error {}
+/** A call the helper rejects; `detail` lines say what to do instead. */
+export declare class ReproveUsageError extends Error {
+	readonly detail: readonly string[];
+}
 
 type ReproveOptions = {
 	readonly args: readonly string[];
@@ -194,6 +196,8 @@ export declare const openReprove: (
 	options: ReproveOptions & {
 		/** What the approved contract of the slice at a commit names as test support. */
 		readonly contractSupport?: (commit: string) => ContractSupport;
+		/** The words the caller was given, when `args` are not those. */
+		readonly typed?: readonly string[];
 	},
 ) => {
 	readonly red: () => ReproveResult;
