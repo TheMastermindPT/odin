@@ -23,7 +23,8 @@
 //
 // The base of a slice's own contract is the one its preflight ran on, else the commit of
 // the slice before it (accepted, or its newest preflight) or a fix of earlier work
-// accepted after that (fix-base.ts), else for the first slice integrationBase, else the
+// accepted after that (fix-base.ts), else for the first slice integrationBase, or the
+// newest accepted slice of another feature on the branch (slice-start.ts), else the
 // base its preflight of an earlier commit ran on. With none of them the base stays "" and
 // the preflight call says in words what to fill in: the agent knows its own commits.
 //
@@ -50,17 +51,25 @@ import { integrationBase } from "./call-context.ts";
 import { workBefore } from "./fix-base.ts";
 import { type FirstWork, preflightCall } from "./next-parts.ts";
 import type { NextReads } from "./next-read.ts";
-import { type Built, judgeBuilt, type Step, unsure } from "./next-state.ts";
+import {
+	type Built,
+	isBlockOpen,
+	judgeBuilt,
+	type Step,
+	unsure,
+} from "./next-state.ts";
 import { type Judge, owesProofs } from "./owed-commits.ts";
 import type { Rev } from "./packet-types.ts";
 import { isRecordCommit, workUnder } from "./record-commits.ts";
 import { PASSED } from "./slice-passed.ts";
 import {
+	acceptedElsewhere,
 	branchTrailers,
 	hasOwnTrailer,
 	type SliceWork,
 	sliceWork,
 	startAfter,
+	startPastOthers,
 } from "./slice-start.ts";
 import { type SliceView, stoodCommit } from "./status-artifacts.ts";
 import {
@@ -141,6 +150,9 @@ export class SliceGate {
 	readonly feature: Judged;
 	readonly contracts: readonly Contract[];
 	readonly trailers = new Map<Rev, readonly string[]>();
+	readonly starts = new Map<string, ReturnType<typeof startPastOthers>>();
+	/** The merge-base that each start pastOthers told was worked out from. */
+	readonly targets = new Map<Rev, Rev>();
 
 	constructor(r: NextReads, feature: Judged) {
 		this.r = r;
@@ -226,12 +238,55 @@ export class SliceGate {
 		return {
 			isBuilt: () => this.isBuilt(slice, commit),
 			ranOn: () => this.ranOn(slice, commit),
+			pastOthers: (base) => this.pastOthers(slice, { base, candidate: commit }),
 			preflight: () =>
 				this.built(
 					{ id: named(), file, fix: null },
 					{ base: "", candidate: commit },
 				).preflight,
 		};
+	}
+
+	/** Where a first slice with the merge-base `base` starts after the accepted slices of
+	    other features on its branch (slice-start.ts), or null. Told once for a range. */
+	pastOthers(slice: JudgedSlice, { base, candidate }: Range) {
+		return kept(this.starts, `${slice.file}\0${base}\0${candidate}`, () => {
+			const { parts } = this.r.read;
+			const accepted = acceptedElsewhere(parts.features, this.feature.slug);
+			if (accepted.size === 0) return null;
+			const own = [
+				...this.ownRan(slice).map((p) => p.commit),
+				slice.acceptance?.commit ?? "",
+			];
+			const others = { accepted, own, work: this.workOf(slice) };
+			const range = { base, candidate };
+			const start = startPastOthers(this.r.root, range, others);
+			if (start !== null) this.targets.set(start.sha, base);
+			return start;
+		});
+	}
+
+	/** The base of a first slice at `commit`: firstBefore, or the start pastOthers tells,
+	    when a commit follows it. */
+	firstStart(slice: JudgedSlice, commit: Rev): Rev | null {
+		const base = firstBefore(this.r.root, commit);
+		if (base === null || base === "") return base;
+		const start = this.pastOthers(slice, { base, candidate: commit });
+		return start === null || start.sha === commit ? base : start.sha;
+	}
+
+	/** `start`, or the older `base` while a review that found blockers in between waits for
+	    a clear one: from `start` on no later step would see it. */
+	seenFrom(start: Rev, { base, candidate }: Range): Rev {
+		if (start === base) return base;
+		const range = { base, until: start, head: this.r.head ?? candidate };
+		return isBlockOpen(this.r.chainLook, range) ? base : start;
+	}
+
+	/** The same for the `start` of a first slice: its older base is the merge-base. */
+	seenFirst(start: Rev, candidate: Rev): Rev {
+		const base = this.targets.get(start) ?? start;
+		return this.seenFrom(start, { base, candidate });
 	}
 
 	/** The contract of the fix round `commit` is of, or undefined. */
@@ -288,7 +343,7 @@ export class SliceGate {
 	before(i: Index, commit: Rev): Rev {
 		const own = this.feature.slices[i] as JudgedSlice;
 		return i === 0
-			? (firstBefore(this.r.root, commit) ?? this.ranOn(own, commit) ?? "")
+			? (this.firstStart(own, commit) ?? this.ranOn(own, commit) ?? "")
 			: this.beforeFrom(i, i - 1, commit);
 	}
 
@@ -297,7 +352,7 @@ export class SliceGate {
 		const { slices } = this.feature;
 		const own = slices[i] as JudgedSlice;
 		const earlier = slices[j];
-		if (earlier === undefined) return firstBefore(this.r.root, commit) ?? "";
+		if (earlier === undefined) return this.firstStart(own, commit) ?? "";
 		const isOnWay = this.onWayTo(commit);
 		const isEnd = (sha: Rev | null): sha is Rev =>
 			isOnWay(sha) && !this.holdsWork(own, sha);

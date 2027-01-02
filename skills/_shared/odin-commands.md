@@ -872,7 +872,10 @@ slice's accepted commit (for the first slice, the merge-base with `origin/HEAD`
 and `main`; when they differ and one holds the other, the newer one, or the older
 one when the newer is the candidate itself, and the output says so; with neither
 ref and no remote-tracking branch, the merge-base with `master`, or with the only
-branch there is). A worked-out
+branch there is). When the branch also holds another feature, a first slice starts
+at the newest commit there that a slice of that feature was accepted at, as in
+`odin next`, unless work of its own is in that commit already; a base that only a
+preflight ran on never moves it. A worked-out
 patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head, and asks for its proofs like any accept. The first diagnostic, a `context:` line, says what was chosen and from

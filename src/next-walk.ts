@@ -11,7 +11,8 @@
 //   gate-passed: normal  accept-owed or review-or-accept, by the review record
 //   (next-review.ts); fast  continue-or-accept while the next slice file has no commit past it, else the walk goes on with this
 //   commit as the next base.
-// The first slice's base is integrationBase (call-context.ts), or the one its preflight
+// The first slice's base is integrationBase (call-context.ts), or the newest accepted slice
+// of another feature on the branch (slice-start.ts startPastOthers), or the one its preflight
 // ran on where git tells none (next-parts.ts firstBase); a later one's is the
 // earlier slice's accepted (or, fast, gate-passed) commit, unless that one was accepted
 // again at a fix that came later or holds this slice's work. Slices sharing one build
@@ -48,7 +49,6 @@ import type { Lane, NextReads } from "./next-read.ts";
 import { reviewStep } from "./next-review.ts";
 import {
 	type Ending,
-	isBlockOpen,
 	keptText,
 	postBuild,
 	type Step,
@@ -374,7 +374,9 @@ class FeatureWalk {
 		if (step !== null)
 			return { where: this.where(slice, lane, contract), step };
 		const seen =
-			prev === null ? base : this.seenFrom(base, { base: prev, candidate });
+			prev === null
+				? this.gate.seenFirst(base, candidate)
+				: this.gate.seenFrom(base, { base: prev, candidate });
 		return { commit: candidate, base: seen, lane };
 	}
 
@@ -446,7 +448,8 @@ class FeatureWalk {
 	    after a fix, may stand at a later commit, or at one that holds this slice's work. */
 	acceptedBase(slice: SliceView, { prev, base }: Left): string | null {
 		const accepted = stoodCommit(slice) ?? "";
-		if (slice === this.slices[0]) return this.featureBase(accepted);
+		if (slice === this.slices[0])
+			return this.gate.seenFirst(this.featureBase(accepted), accepted);
 		if (prev === null) return null;
 		if (prev === accepted) return base;
 		const isBefore =
@@ -461,15 +464,7 @@ class FeatureWalk {
 	startOf(slice: SliceView, { base, candidate }: Range): string {
 		const before = workBefore(this.slices, this.slices.indexOf(slice));
 		const start = this.gate.startAfter(slice, { base, candidate, ...before });
-		return this.seenFrom(start, { base, candidate });
-	}
-
-	/** `start`, or the older `base` while a review that found blockers in between waits for
-	    a clear one: from `start` on no later step would see it. */
-	seenFrom(start: string, { base, candidate }: Range): string {
-		if (start === base) return base;
-		const range = { base, until: start, head: this.r.head ?? candidate };
-		return isBlockOpen(this.r.chainLook, range) ? base : start;
+		return this.gate.seenFrom(start, { base, candidate });
 	}
 
 	/** Where the walk stands past slice `i`, which the developer accepted. */
@@ -481,7 +476,7 @@ class FeatureWalk {
 		const base =
 			own === null || left.base === null || left.prev === null
 				? own
-				: this.seenFrom(own, { base: left.base, candidate: accepted });
+				: this.gate.seenFrom(own, { base: left.base, candidate: accepted });
 		const lane = this.lane(
 			slice,
 			base === null ? null : { base, candidate: accepted },

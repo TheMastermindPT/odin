@@ -132,7 +132,7 @@ const designOutcome = (r: NextReads, file: string, call: Call): Placed => {
 		kind: "design",
 		doc: shown,
 		folder: shown,
-		base,
+		base: gate.seenFirst(base, head),
 		head: tip,
 		merged,
 		covered: coveredWork(r.root, tip),

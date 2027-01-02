@@ -14,7 +14,8 @@
 //              the target that came right after it), or for the first slice the merge-base of the candidate with `origin/HEAD` and
 //              `main`, those that exist, or the default branch without them
 //              (integration-refs.ts), a stop when they differ (never `@{upstream}`:
-//              a pushed feature branch's upstream is itself);
+//              a pushed feature branch's upstream is itself), or after it the newest
+//              accepted commit of another feature on the branch (slice-start.ts);
 //   patch      `git diff` base..candidate, written to `<git-common-dir>/odin/patches/
 //              <base12>-<candidate12>/<feature>-<slice>.patch` (resolved commits only;
 //              `odin clean` sweeps old ones).
@@ -33,7 +34,12 @@ import { pastFixes, workBefore } from "./fix-base.ts";
 import { gitProblem, runGit } from "./git.ts";
 import { integrationRefs, NO_REFS } from "./integration-refs.ts";
 import type { AbsPath, Rev } from "./packet-types.ts";
-import { sliceWork, startAfter } from "./slice-start.ts";
+import {
+	acceptedElsewhere,
+	sliceWork,
+	startAfter,
+	startPastOthers,
+} from "./slice-start.ts";
 import {
 	type FeatureView,
 	isSliceFinished,
@@ -306,7 +312,31 @@ export const integrationBase = (slice: FirstSlice): Integration => {
 	return { sha: first.sha, refs: bases.map(({ ref }) => ref) };
 };
 
-/** The base of a first slice (integrationBase), or a stop naming the flag. */
+/** Where the first slice of `step` starts after the accepted slices of other features on
+    its branch (slice-start.ts startPastOthers), or null; a stop when it has no commit. */
+const pastOthers = (
+	{ read, place: { feature, slice }, flag }: Step,
+	range: Revisions,
+): Choice | null => {
+	const text = readFileSync(join(read.home, slice.file), "utf-8");
+	const start = startPastOthers(read.repo.root, range, {
+		accepted: acceptedElsewhere(read.parts.features, feature.slug),
+		own: [slice.acceptance?.commit ?? ""],
+		work: sliceWork({ slug: feature.slug, file: slice.file, text }),
+	});
+	if (start === null) return null;
+	if (start.sha === commitOf(read, range.candidate))
+		throw stop({
+			why: `${WHY_BASE}: no commit follows the acceptance of slice ${start.after} on this branch`,
+			flag,
+		});
+	return {
+		value: start.sha,
+		part: `base ${short(start.sha)} (from the acceptance of slice ${start.after} on this branch)`,
+	};
+};
+
+/** The base of a first slice (integrationBase, or pastOthers), or a stop naming the flag. */
 const firstBase = (step: Step, candidate: Rev): Choice => {
 	const { read, flag } = step;
 	const found = integrationBase({ root: read.repo.root, candidate });
@@ -321,6 +351,8 @@ const firstBase = (step: Step, candidate: Rev): Choice => {
 			why: `${WHY_BASE}: the merge-base with ${found.refs[0]} is the candidate itself`,
 			flag,
 		});
+	const past = pastOthers(step, { base: found.sha, candidate });
+	if (past !== null) return past;
 	return {
 		value: found.sha,
 		part: `base ${short(found.sha)} (from merge-base with ${found.refs.join(" and ")}${found.passed ?? ""})`,
