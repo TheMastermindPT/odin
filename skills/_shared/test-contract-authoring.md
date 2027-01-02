@@ -31,6 +31,32 @@ the contract is an obligation, not proof that unbuilt code works.
    (a precedence, a classification, a verdict), its Test Contract includes a
    concrete situation -> output table and the precedence order, so every state
    the inputs can take has one stated output.
+6. Order of events. Only when two or more things that run on their own (the user,
+   a worker, a timer, a request) change the same state: ask of each answer "what
+   if this comes late, twice, or after the next action?". Write each rule that
+   must hold in every order as a Behavior of its own, with "always", "never" or
+   "before" in it and one short sequence as its example: "An urgent job always
+   goes before the next routine one. Example: a routine job runs, add urgent A
+   and B, A is done -> B comes next, then the routine one." Say also when a message or a flag
+   goes away. Take the rule from what the user should see, not from the code. A
+   slice of texts, layout or plain conversion has no such rules: write none.
+
+## Order rules
+
+A test of one sequence does not prove an order rule. The implementer, per rule:
+
+- writes the example as an ordinary test, titled with the behavior ID;
+- where the parts take their worker, clock or store from outside, adds one test that
+  plays many random sequences of the same events against a fake and checks the rule
+  after every step. It uses a fixed seed, so a proof can repeat it, and the project's
+  property testing library (such as fast-check or Hypothesis). When the project has
+  none, a small seeded loop does; a new dependency is the developer's choice;
+- keeps each sequence that failed, cut to its shortest, as a test of its own;
+- decides for each failure whether the code, the fake or the contract is at fault. When
+  the contract does not say, ask the developer: never bend the rule to the code.
+
+Leave the random test out where the fake would be as large as the code it tests, and
+say so in the TDD evidence. The written rule and its example stay.
 
 ## Format
 
