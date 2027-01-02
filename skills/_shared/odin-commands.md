@@ -673,7 +673,7 @@ worker count, unless the tests must run one after the other.
 - **Use it for** a full test suite, a mutation run or a build: several at once slow the
   computer down until tests fail only by timeout.
 - **With `--short`** for a few test files or a single spec that end within 2 minutes:
-  `odin queue --short -- pnpm vitest run a.test.ts`. It passes the heavy runs, at work or
+  `odin queue --short -- pnpm vitest run tests/a.test.ts`. It passes the heavy runs, at work or
   waiting, and waits only for another short run and for free memory. Over 2 minutes
   (`--time-limit` can only lower that) it is ended, exit 125, no result: run it again
   without `--short`. Never for a suite, a mutation run or a build.
