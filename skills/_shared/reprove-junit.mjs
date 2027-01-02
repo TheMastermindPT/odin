@@ -283,8 +283,9 @@ export const reportPaths = ({ runDir, scratch }, path) => {
 };
 
 /** The test files the run was given that its report holds no test of, each with what to do
-    (odin#134): a Map(path -> why). None in a Python run, whose exit code tells it, nor for
-    a report that says why the runner stopped. */
+    (odin#134; `run.ways` once Vitest was asked, reprove-vitest.mjs): a Map(path -> why).
+    None in a Python run, whose exit code tells it, nor for a report that says why the
+    runner stopped. */
 export const uncollectedIn = (run, { records, broken, stopped }) => {
 	const isSilent = [run.python, broken, stopped, !records].some(Boolean);
 	const isGone = (path) =>
@@ -292,7 +293,7 @@ export const uncollectedIn = (run, { records, broken, stopped }) => {
 	return new Map(
 		(isSilent ? [] : run.selected.filter(isGone)).map((path) => [
 			path,
-			`the runner collected no test in ${path}; if another config holds it, pass --config <file>`,
+			`the runner collected no test in ${path}; ${run.ways?.get(path) ?? "if another config holds it, pass --config <file>"}`,
 		]),
 	);
 };

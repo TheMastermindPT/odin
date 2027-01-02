@@ -7,7 +7,9 @@
 // both lists of plain strings, or left out (Vitest's own default). Anything else (a list
 // built in code, a spread, `mergeConfig`, `projects`, a `root` or `dir`) is not told.
 //
-// Importable: vitestConfigFor.
+// A re-proof asks Vitest itself then (reprove-vitest.mjs).
+//
+// Importable: vitestConfigFor, configsOf.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
@@ -97,7 +99,7 @@ const holdsFile = (source, path) => {
 
 /** The Vitest configs in `folder`: `own`, the one Vitest reads by itself (a list of one or
     none), and `others`. */
-const configsOf = (folder) => {
+export const configsOf = (folder) => {
 	const names = existsSync(folder) ? readdirSync(folder) : [];
 	return {
 		own: DEFAULT_NAMES.filter((name) => names.includes(name)).slice(0, 1),
@@ -125,6 +127,6 @@ export const vitestConfigFor = (root, folder, path) => {
 	if (byOwn !== null && holders.length === 1) return { config: holders[0] };
 	const all = [...own, ...others];
 	return {
-		untold: `which Vitest config holds ${path} cannot be told without running one (${all.join(", ")}), so the line names none: if its run collects no test there, add --config <file> after \`run\``,
+		untold: `which Vitest config holds ${path} cannot be told without running one (${all.join(", ")}), so the line names none: when its run collects no test there, odin reprove-red asks Vitest which one does and runs with that; it says so when it cannot choose, and --config <file> after \`run\` is then yours to add`,
 	};
 };
