@@ -14,6 +14,7 @@
 //   hole      a `${…}` directly in a template literal that is a call's argument
 //   block     a call or far call inside a loop, an `if`, a function with a name, or a
 //             callback of something that is no test or describe
+//   loop      a `for … of` (or `in`) in none of those, what it runs over as CALLEE
 //   hidden    a call or far call inside a function that is no direct argument of a test or
 //             describe: what calls it, and under which describe, is not told here
 //   other     a call in no test and no hook that may register a test, whatever its name
@@ -23,9 +24,15 @@
 //   guarded   a `test.skip(…)` or `test.fixme(…)` under an `if`, `switch`, `catch`,
 //             ternary or `&&` of its own function
 //   helper    one of those inside a function that has a name (it runs when that is called)
-//   constant  a `const` with one plain name at the top of the file, the name as CALLEE
+//   giver     a variable, function, class or enum in no function but the body of a describe,
+//             its name as CALLEE
+//   change    a statement there that changes a variable in place, what it changes as CALLEE
+//   list      an array or object that is all of a table, a variable or a spread
+//   spread    a spread directly in a list, the list as CALLEE
+//   whole     a name that is all of a table, a variable or a spread
 //   name      a name outside the bodies of tests, and what reads a value without one
-//             (`import("./rows")`), for the constants a table names (facts/js-rows.mjs)
+//             (`import("./rows")`): this and the five above are for the rows of tables
+//             (facts/js-rows.mjs)
 //   comment   a comment
 //   error     code the grammar could not read
 //   end       the marker comment facts/js.mjs appends, when it stands outside everything
@@ -35,6 +42,7 @@
 // Importable (pure): GRAMMARS, END_MARK, rulesText.
 
 import { DESCRIBE_HEADS, TEST_HEADS } from "../js-test-names.mjs";
+import { CHANGERS } from "./js-rows.mjs";
 
 /** Each ast-grep grammar and the file extensions it reads. */
 export const GRAMMARS = {
@@ -177,20 +185,106 @@ const TEST_BODY = {
 	},
 };
 
-const RULES = {
-	constant: {
-		kind: "variable_declarator",
-		all: [
-			{ has: { field: "name", kind: "identifier", pattern: "$CALLEE" } },
-			quiet({
-				inside: {
-					kind: "lexical_declaration",
-					regex: String.raw`^const\b`,
-					inside: { kind: "program" },
-				},
-			}),
+const words = (text) => anyKind(text.split(" "));
+/** In anything that may run its code more than once, or not at all. */
+const IN_BLOCK = {
+	inside: {
+		stopBy: "end",
+		any: [
+			words(
+				"for_statement for_in_statement while_statement do_statement if_statement switch_statement try_statement function_declaration method_definition variable_declarator",
+			),
+			{
+				kind: "call_expression",
+				not: { any: [{ has: NEAR }, { has: FAR }] },
+			},
 		],
 	},
+};
+/** In no function but the body of a describe. */
+const AT_LOAD = {
+	not: {
+		inside: {
+			stopBy: "end",
+			...words(
+				"arrow_function function_expression function_declaration method_definition",
+			),
+			not: {
+				inside: {
+					kind: "arguments",
+					inside: { kind: "call_expression", has: NEAR, not: IN_TEST },
+				},
+			},
+		},
+	},
+};
+const giver = (kinds) => ({
+	...words(kinds),
+	has: { field: "name", pattern: "$CALLEE" },
+	...AT_LOAD,
+});
+/** Inside a table, a variable, a spread or what a loop runs over as all of its value: parentheses and a type
+    (`as const`) may stand between. */
+const AS_ALL = {
+	stopBy: words(
+		"arguments array arrow_function assignment_pattern await_expression binary_expression call_expression class_body for_in_statement member_expression object sequence_expression spread_element statement_block subscript_expression template_substitution ternary_expression unary_expression variable_declarator",
+	),
+	any: [
+		{ kind: "arguments", inside: { kind: "call_expression", ...ON_TABLE } },
+		{ kind: "variable_declarator" },
+		{ kind: "spread_element" },
+		{ kind: "for_in_statement" },
+	],
+};
+const A_LIST = { ...words("array object"), ...quiet({ inside: AS_ALL }) };
+
+const RULES = {
+	giver: giver(
+		"variable_declarator function_declaration generator_function_declaration class_declaration",
+	),
+	"giver-typed": giver("abstract_class_declaration enum_declaration"),
+	change: {
+		kind: "expression_statement",
+		has: {
+			any: [
+				{
+					...words("assignment_expression augmented_assignment_expression"),
+					has: { field: "left", pattern: "$CALLEE" },
+				},
+				{
+					kind: "call_expression",
+					has: {
+						field: "function",
+						regex: String.raw`\.\s*(?:${CHANGERS})$`,
+						has: { field: "object", pattern: "$CALLEE" },
+					},
+				},
+				{
+					kind: "call_expression",
+					all: [
+						{ has: { field: "function", regex: "^Object\\.(assign|define)" } },
+						{ has: { field: "arguments", pattern: "$CALLEE" } },
+					],
+				},
+				{
+					kind: "update_expression",
+					has: { field: "argument", pattern: "$CALLEE" },
+				},
+				{
+					kind: "unary_expression",
+					regex: String.raw`^delete\b`,
+					has: { field: "argument", pattern: "$CALLEE" },
+				},
+			],
+		},
+		...AT_LOAD,
+	},
+	list: A_LIST,
+	spread: {
+		kind: "spread_element",
+		inside: { ...A_LIST, pattern: "$CALLEE" },
+	},
+	whole: { kind: "identifier", ...quiet({ inside: AS_ALL }) },
 	name: {
 		...anyKind([
 			"identifier",
@@ -227,32 +321,12 @@ const RULES = {
 	},
 	block: {
 		kind: "call_expression",
-		all: [
-			A_TEST_CALL,
-			{
-				inside: {
-					stopBy: "end",
-					any: [
-						...[
-							"for_statement",
-							"for_in_statement",
-							"while_statement",
-							"do_statement",
-							"if_statement",
-							"switch_statement",
-							"try_statement",
-							"function_declaration",
-							"method_definition",
-							"variable_declarator",
-						].map((kind) => ({ kind })),
-						{
-							kind: "call_expression",
-							not: { any: [{ has: NEAR }, { has: FAR }] },
-						},
-					],
-				},
-			},
-		],
+		all: [A_TEST_CALL, IN_BLOCK],
+	},
+	loop: {
+		kind: "for_in_statement",
+		has: { field: "right", pattern: "$CALLEE" },
+		all: [AT_LOAD, { not: IN_BLOCK }],
 	},
 	hidden: {
 		kind: "call_expression",
@@ -343,12 +417,19 @@ const RULES = {
 	},
 };
 
+/** The rules of `language`: the JavaScript grammar does not know the kinds of the typed
+    ones, whose hits are read by the name before the `-`. */
+const rulesOf = (language) =>
+	Object.entries(RULES).filter(
+		([name]) => language !== "JavaScript" || !name.endsWith("-typed"),
+	);
+
 /** The rule file of every grammar: one JSON document per rule, `ruleId` being its name
     above, a `-` and the grammar. */
 export const rulesText = () =>
 	Object.keys(GRAMMARS)
 		.flatMap((language) =>
-			Object.entries(RULES).map(([name, rule]) =>
+			rulesOf(language).map(([name, rule]) =>
 				JSON.stringify({
 					id: `${name}-${language}`,
 					language,
