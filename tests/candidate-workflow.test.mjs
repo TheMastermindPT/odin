@@ -315,7 +315,7 @@ describe("lane rules", () => {
 			expect(text.indexOf(RUN_ONCE)).toBeGreaterThan(checks);
 			expect(text.indexOf(RUN_ONCE)).toBeLessThan(integration);
 			expect(text).toContain(
-				"Run the deterministic checks (tests, types, lint, and CodeScene where available) before dispatching any candidate-mode review agent.",
+				"Run the deterministic checks (types, lint, the tests of the change, and CodeScene where available) before dispatching any candidate-mode review agent.",
 			);
 		}
 		const implement = joined(readFileSync(implementPath, "utf8"));
@@ -327,6 +327,33 @@ describe("lane rules", () => {
 		const validate = joined(readFileSync(validatePath, "utf8"));
 		expect(validate).toContain(RUN_ONCE);
 		expect(validate).toContain(REUSE);
+	});
+
+	it("slow checks run once after the reviews: odin-commands.md owns the rule, the others point to it", () => {
+		const commands = joined(readFileSync(commandsPath, "utf8"));
+		for (const rule of [
+			"**Slow checks** run once, after the reviews.",
+			"It runs on the candidate that survived the reviews, its delta pass included, and before that candidate is accepted",
+			"Only its moment moves: what had to pass still has to.",
+			"Run one earlier only when a reviewer cannot judge a behavior without its result",
+			"asks for fresh checks and reviews within the round cap",
+		])
+			expect(commands).toContain(rule);
+		for (const text of workflowTexts())
+			expect(text).toContain(
+				"Slow checks, such as a whole suite, run once after the reviews (`odin-commands.md`, **Slow checks**).",
+			);
+		const implement = joined(readFileSync(implementPath, "utf8"));
+		const reviews = implement.indexOf("3. Dispatch the reviewers");
+		const slow = implement.indexOf(
+			"Once the reviews have ended, run the slow checks (`odin-commands.md`, **Slow checks**).",
+		);
+		expect(reviews).toBeGreaterThan(-1);
+		expect(slow).toBeGreaterThan(reviews);
+		expect(slow).toBeLessThan(implement.indexOf("## 4. Human Checkpoint"));
+		expect(joined(readFileSync(validatePath, "utf8"))).toContain(
+			"When a fresh review is due, it comes before the slow checks (`odin-commands.md`, **Slow checks**).",
+		);
 	});
 
 	it("accepts per slice only in the normal lane", () => {

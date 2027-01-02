@@ -50,6 +50,8 @@ const ALLOW = { path: "fixtures/**", rule_id: "private-key", reason: "test" };
 const READ = { path: ".env", reason: "local dev values" };
 const RATCHET = { id: "todo", pattern: "TODO", paths: ["src/**"] };
 const RULE = { id: "no-eval", rule: ".odin/rules/no-eval.yml" };
+const NO_PATHS = { name: "pay", command: ["pnpm", "e2e:pay"] };
+const GROUP = { ...NO_PATHS, paths: ["src/pay/**"] };
 const v1 = (body) => ({ version: 1, ...body });
 
 // One sample per parser rule: [what, config, the parser accepts it].
@@ -107,6 +109,19 @@ const PARITY = [
 	["models null", v1({ models: null }), true],
 	["models not an object", v1({ models: "opus" }), false],
 	["models unknown key", v1({ models: { reviewer: "opus" } }), false],
+	[
+		"a test group",
+		v1({ test_groups: [GROUP, { ...GROUP, root: "web" }] }),
+		true,
+	],
+	["test_groups null", v1({ test_groups: null }), true],
+	["test_groups not a list", v1({ test_groups: GROUP }), false],
+	["a test group without paths", v1({ test_groups: [NO_PATHS] }), false],
+	[
+		"a test group unknown key",
+		v1({ test_groups: [{ ...GROUP, files: [] }] }),
+		false,
+	],
 	[
 		"an unknown model for the scout",
 		v1({ models: { mechanism_scout: "huge" } }),
@@ -483,6 +498,7 @@ const KEY_LISTS = [
 	["SUITE_KEYS", "suite", () => parser.SUITE_KEYS],
 	["MUTATION_KEYS", "mutation", () => parser.MUTATION_KEYS],
 	["MODELS_KEYS", "models", () => parser.MODELS_KEYS],
+	["TEST_GROUP_KEYS", "test_groups[]", () => parser.TEST_GROUP_KEYS],
 	["RUN_KEYS", "run", () => parser.RUN_KEYS],
 	["NIGHT_KEYS", "night", () => parser.NIGHT_KEYS],
 	["WEEKLY_KEYS", "run.weekly_limit", () => parser.WEEKLY_KEYS],

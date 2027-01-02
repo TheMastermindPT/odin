@@ -68,6 +68,7 @@ const DEFAULTS = {
 	suite: { command: null },
 	mutation: { command: null },
 	models: { mechanism_scout: null },
+	test_groups: [],
 };
 // The fixed, key-matched example a bad entry's error ends with (never the input).
 const RUNNER_EXAMPLE =

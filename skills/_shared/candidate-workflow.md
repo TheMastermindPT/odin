@@ -144,10 +144,10 @@ predecessor; the normal lane means the human-accepted one.
 
 A fast slice falls back to a linked worktree when the main working tree has
 uncommitted changes unrelated to the slice; never stash, move, or commit them.
-Run the deterministic checks (tests, types, lint, and CodeScene where available)
-before dispatching any candidate-mode review agent. These are the repository's
-normal checks, not its deepest pre-push gate; that one runs once, on the final
-candidate.
+Run the deterministic checks (types, lint, the tests of the change, and CodeScene
+where available) before dispatching any candidate-mode review agent. Slow checks,
+such as a whole suite, run once after the reviews (`odin-commands.md`, **Slow
+checks**).
 CodeScene among them is advisory (**Available Quality Checks**): a score below
 its target never stops review on its own.
 

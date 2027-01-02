@@ -43,6 +43,16 @@ export type OdinConfig = {
 	readonly suite: SuiteConfig;
 	readonly mutation: MutationConfig;
 	readonly models: ModelsConfig;
+	readonly test_groups: readonly TestGroup[];
+};
+
+/** One `.odin/config.json` "test_groups" entry, checked: `paths` globs from the repository
+    root, `root` the folder its command runs from ("." for the root). */
+export type TestGroup = {
+	readonly name: string;
+	readonly command: readonly string[];
+	readonly paths: readonly string[];
+	readonly root: string;
 };
 
 /** A model Claude Code's Agent tool takes. */
@@ -179,6 +189,7 @@ export declare const ARCHITECTURE_KEYS: readonly (keyof ArchitectureConfig)[];
 export declare const SUITE_KEYS: readonly (keyof SuiteConfig)[];
 export declare const MUTATION_KEYS: readonly (keyof MutationConfig)[];
 export declare const MODELS_KEYS: readonly (keyof ModelsConfig)[];
+export declare const TEST_GROUP_KEYS: readonly (keyof TestGroup)[];
 export declare const FACTS_KEYS: readonly (keyof FactsConfig)[];
 export declare const RUN_KEYS: readonly (keyof RunConfig)[];
 export declare const NIGHT_KEYS: readonly (keyof NightConfig)[];
