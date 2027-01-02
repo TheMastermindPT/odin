@@ -179,7 +179,8 @@ describe("the mutation run after a fix round", () => {
 			const two = ONE + ONE.replace('"b"', '"c"');
 			settled(w.dir, commit(w.dir, "tests/b.test.mjs", two, "t", FIX));
 			expect(told(w.dir)).toEqual([]);
-			const other = two.replace("b()", "d()");
+			// In both tests: with one old line kept, git shows only added lines.
+			const other = two.replaceAll("b()", "d()");
 			settled(w.dir, commit(w.dir, "tests/b.test.mjs", other, "t", FIX));
 			expect(told(w.dir)).toEqual([
 				`mutation: the run at ${short(T)} counts, but may now be too kind: tests/b.test.mjs changed since by more than added lines, so look at that change`,
