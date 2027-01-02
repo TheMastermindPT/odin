@@ -79,6 +79,8 @@ const REWORDED_BLOCKS = [
 	// Whose question asks for the acceptance (acceptance-prose.test.mjs pins it).
 	[454, 454],
 	[525, 525],
+	// How long a mutation run counts (candidate-workflow.test.mjs pins it).
+	[483, 483],
 	[70, 70],
 	[72, 72],
 	[74, 74],
@@ -113,7 +115,8 @@ const KEPT_BLOCKS = [
 	[337, 341],
 	[394, 442],
 	[445, 453],
-	[455, 489],
+	[455, 482],
+	[484, 489],
 	[509, 524],
 	[526, 540],
 ];

@@ -1,6 +1,6 @@
 // mutation-owed.ts: what `odin next` tells of the mutation run before validation ends. The
-// guides say that it runs on the final candidate, and that a run on an earlier one never
-// counts for a later one; after a fix round nothing said that it was owed again.
+// guides say that it runs on the final candidate, and that a run counts for each production
+// file that has not changed since; after a fix round nothing said which ones had.
 //
 // A production file that the feature changes (mutation-run.ts isMutable) is owed while no
 // run judged it as it is at the head; one that only moved is as it was. The runs are those
@@ -15,6 +15,9 @@
 //     leaves behind does not count against it.
 //   - One that failed did judge its files, and is told as such until they are judged again:
 //     mutants that survived and a tool that broke end alike.
+//   - Added tests can only kill more mutants. When a test file or its support lost or changed
+//     lines since a run that counts, the run may be too kind: that is said, and owes nothing.
+//     Lines only added to one (a hook, a mock) are not told from added tests.
 //
 // It is a diagnostic and no gate: nothing waits for it, and a project with neither
 // `mutation.command` nor such a run hears nothing.
@@ -24,6 +27,7 @@
 import { posix } from "node:path";
 import { loadOdinConfig } from "../skills/_shared/odin-config.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
+import { isTestTree } from "../skills/_shared/source-vocab.mjs";
 import {
 	readSuiteRuns,
 	type SuiteRun,
@@ -92,6 +96,19 @@ const changesIn = (root: AbsPath, from: Rev, to: Rev) => {
 		else if (how !== "D") changed.add(path);
 	}
 	return { changed, before };
+};
+
+/** The test files and their support that lost or changed lines from `from` to `to`. */
+const testsRewritten = (root: AbsPath, from: Rev, to: Rev): RepoPath[] => {
+	const but = ["--find-renames=100%", "--diff-filter=ar"];
+	const run = runGit(root, ["diff", "--numstat", "-z", ...but, from, to, "--"]);
+	if (!run.ok)
+		throw new Error(`cannot list the changed tests: ${gitProblem(run)}`);
+	return nulFields(run.stdout).flatMap((row) => {
+		const [, lost, ...name] = row.split("\t");
+		const path = name.join("\t");
+		return lost !== "0" && isTestTree(path) ? [path] : [];
+	});
 };
 
 /** A mutation run on a commit of the feature, what changed from there to the head, and why
@@ -186,11 +203,19 @@ const filesOf = (all: readonly Verdict[]): string =>
 const byRun = (
 	all: readonly Verdict[],
 	pick: (one: Verdict) => Ran | undefined,
-	say: (run: Ran, files: string) => string,
+	say: (run: Ran, files: string) => string | null,
 ): string[] =>
 	[...Map.groupBy(all, pick)].flatMap(([run, some]) =>
-		run === undefined ? [] : [say(run, filesOf(some))],
+		run === undefined ? [] : (say(run, filesOf(some)) ?? []),
 	);
+
+/** What to look at when tests were rewritten since the run at `commit`; null when none were. */
+const tooKind = (root: AbsPath, commit: Rev, head: Rev): string | null => {
+	const [first, ...more] = testsRewritten(root, commit, head);
+	if (first === undefined) return null;
+	const others = more.length === 0 ? "" : ` and ${more.length} more`;
+	return `the run at ${short(commit)} counts, but may now be too kind: ${first}${others} changed since by more than added lines, so look at that change`;
+};
 
 const linesFor = (r: NextReads, range: Range): string[] => {
 	const { command } = loadOdinConfig(r.root).mutation;
@@ -214,6 +239,11 @@ const linesFor = (r: NextReads, range: Range): string[] => {
 			({ judged }) => (judged?.run.exit === 0 ? undefined : judged),
 			({ commit, run }, names) =>
 				`the run at ${short(commit)} on ${names} ended with exit ${run.exit}: mutants survived, or the tool broke and judged nothing; read its report`,
+		),
+		...byRun(
+			all,
+			({ judged }) => judged,
+			({ commit }) => tooKind(r.root, commit, range.head),
 		),
 		...byRun(
 			open,

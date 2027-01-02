@@ -694,6 +694,19 @@ a pass. `mutmut` selects mutants by name rather than by file, so it cannot be sc
 with `{files}` directly: point `mutation.command` at a project script that takes
 `{files}` and names their mutants.
 
+**How long a mutation run counts.** A run counts for each production file that has not
+changed since it. After a fix in some production files only those are run again, as
+`odin next` says. After a change of tests alone nothing is owed again, since added tests can
+only kill more mutants: run only the survivors that the new tests are meant to kill, when
+the tool can be limited to them (by file and line range, through `odin queue -- <command>`,
+the one mutation run made without `--mutation`), and name both commits and both runs in the
+evidence. When a test file or its support lost or changed lines since a run that counts,
+`odin next` names it: the run may now be too kind, so look at that change. That owes nothing.
+
+After a change of tests alone, run the changed test files; the whole suite runs once, on the
+final candidate. This is guidance, no gate, and the merge rules
+(`review-and-integration.md`) stay as they are.
+
 Once no more fixes are due, `odin next` names in a `mutation:` diagnostic the production
 files of the feature that no recorded run judged as they are now, as after a fix round, with
 the command to run. It is no step and no question: run it before validation ends. A project
