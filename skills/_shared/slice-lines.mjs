@@ -7,6 +7,8 @@
 // retirements from its approved contract (approved-retirements.mjs). A linked record is
 // read only inside the repository, a symbolic link resolved first; one that leaves it or
 // cannot be read throws, so the preflight is broken rather than short of a Touches line.
+// For a call in a linked worktree that is the checkout that holds the slice file, which
+// may be the main one (main-checkout.mjs checkoutHolding).
 //
 // A range `{ base, candidate }` ends at a commit the slice was accepted at, or at the
 // candidate of a preflight envelope kept for it (acceptance.mjs preflightLogs). It starts
@@ -31,6 +33,7 @@ import { isAncestor, preflightLogs } from "./acceptance.mjs";
 import { approvedRetirements } from "./approved-retirements.mjs";
 import { commitGraph } from "./commit-graph.mjs";
 import { parseFences } from "./fences.mjs";
+import { checkoutHolding } from "./main-checkout.mjs";
 import { isRename, isRetirement } from "./proof-lines.mjs";
 import { openStep, textOf } from "./proof-state.mjs";
 import { judgeRetirements, judgeTouches } from "./proof-step.mjs";
@@ -288,10 +291,12 @@ const countedLines = (at) => {
 };
 
 /** The counted lines of the record `target` the slice file at `path` links, read only
-    inside the repository at `root`; throws when it leaves it or cannot be read. */
+    inside the checkout that holds the slice file, or the repository at `root` when that is
+    another one's; throws when it leaves it or cannot be read. */
 const recordLines = (path, root, target) => {
-	const home = realPath(root);
-	const at = resolve(dirname(realPath(path)), target);
+	const file = realPath(path);
+	const home = realPath(checkoutHolding(file, root));
+	const at = resolve(dirname(file), target);
 	if (!isInside(home, at) || !isInside(home, realPath(at)))
 		throw new Error(
 			`TDD Evidence link leaves the repository: ${target} (in ${path}); link a record inside it`,

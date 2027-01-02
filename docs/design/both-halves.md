@@ -69,7 +69,9 @@ that can be read it is `uncertain`. A skip in a file the slice did not change do
 
 The run on the commit is a clean copy of what git holds. A test that needs an ignored file or
 a service can fail there without the code being wrong. Odin cannot tell the two apart, so it
-says what it saw, and only the developer can let it go (`odin accept --unproven`).
+says what it saw, and only the developer can let it go (`odin accept --unproven`). One case
+it can tell: an app or a browser that never started tested nothing, on either side. That is
+`cannot be proved here`, never a red and never a failure of the code.
 
 ## Proofs recorded before this
 

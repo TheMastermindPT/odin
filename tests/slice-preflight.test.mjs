@@ -1254,6 +1254,21 @@ describe("slice-preflight on pytest tests (S3-preflight-python)", () => {
 				expect(note).toContain(
 					"and web/tests/e2e/login.spec.ts starts an app (_electron).",
 				);
+				// A fixture that launches it counts too, and the windows are told (odin#131).
+				put(
+					r.repo,
+					"web/tests/e2e/login.spec.ts",
+					'import { test } from "./app.js";\ntest("B1: signs in with a password", async () => {});\n',
+				);
+				put(
+					r.repo,
+					"web/tests/e2e/app.ts",
+					'import { _electron } from "@playwright/test";\n',
+				);
+				expect(appNotes(r)[0]).toContain("web/tests/e2e/app.ts starts an app");
+				expect(preflightOn(r, WEB_CONTRACT).lines).toContain(
+					"diagnostic: web/tests/e2e/login.spec.ts launches an Electron app (in web/tests/e2e/app.ts): its windows open on this desktop, on the base and again on the commit",
+				);
 			},
 			TEST_TIMEOUT,
 		);

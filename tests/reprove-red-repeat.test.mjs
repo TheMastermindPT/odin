@@ -746,7 +746,7 @@ describe("A2: --expect green with --repeat, a refactor pin held in every run or 
 		"a whole run green once and red once is flaky: changes-required",
 		() => {
 			const s = seqCall({
-				steps: [jsRun([], 0), jsRun([], 1)],
+				steps: [jsRun([PASSED], 0), jsRun([FAILED], 1)],
 				repeat: 2,
 				options: ["--expect", "green"],
 			});

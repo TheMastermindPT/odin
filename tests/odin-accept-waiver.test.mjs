@@ -1,22 +1,18 @@
 // tests/odin-accept-waiver.test.mjs: `odin accept --unproven`, the developer's own yes to a
 // named gap (src/accept-gate.ts): which proofs it may stand for, what the question says,
-// and whose answer counts: the newest of the worktree's window and the main checkout's, to
-// that very question, given since the contract was approved. Real repositories, in-process.
+// and whose answer counts: the newest about it, given in any worktree of the repository since
+// the contract was approved. Real repositories, in-process.
 
 import { createHash } from "node:crypto";
-import { readFileSync, renameSync, rmSync } from "node:fs";
+import { readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { acceptancesOf } from "../skills/_shared/acceptance.mjs";
+import { saidOf } from "../skills/_shared/answer-scope.mjs";
+import { questionAt } from "../skills/_shared/bound-question.mjs";
 import { waiverQuestion } from "../src/accept-gate.ts";
 import { judgeBuilt, missingOf } from "../src/next-state.ts";
-import {
-	accept,
-	answer,
-	EVIDENCE,
-	on,
-	recordsIn,
-} from "./helpers/accept-fixtures.mjs";
+import { accept, EVIDENCE, on, recordsIn } from "./helpers/accept-fixtures.mjs";
 import {
 	commit,
 	next,
@@ -26,8 +22,16 @@ import {
 	short,
 	world,
 } from "./helpers/next-fixtures.mjs";
-import { recordApproval } from "./helpers/said-yes.mjs";
-import { git, gitDirOf, put, status, temps } from "./helpers/status.mjs";
+import { answered } from "./helpers/run-window.mjs";
+import { answerTo, recordApproval } from "./helpers/said-yes.mjs";
+import {
+	commonDirOf,
+	git,
+	gitDirOf,
+	put,
+	status,
+	temps,
+} from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 const TIMEOUT = scaled(180_000);
@@ -43,6 +47,19 @@ describe("accepting without a proof, knowingly", () => {
 		return w;
 	};
 	const call = (w) => [S1, "--commit", w.Y, "--unproven", WHY];
+	const YES = "1. Accept without proof";
+	const NO = "2. Do not accept";
+	const MINUTE = 60_000;
+
+	/** The developer answers `label` to `question` in the window at `dir`, `ago` ms ago. */
+	const answer = (dir, question, label, { ago = 0, ...given } = {}) =>
+		answerTo(dir, question, label, { at: Date.now() - ago, ...given });
+	/** A question that a session wrote itself. */
+	const ownQuestion = (question, ...labels) => ({
+		header: "Checkpoint",
+		question,
+		options: labels.map((label) => ({ label })),
+	});
 
 	it(
 		"prints the question to ask, and records only on its own answer",
@@ -54,15 +71,24 @@ describe("accepting without a proof, knowingly", () => {
 			expect(question.question).toBe(
 				`Slice 01-s1 of feature alpha at commit ${short(w.Y)}: no program has seen the proof of parse-v1 B2 (red). It cannot be made here: ${WHY}. Accept the slice without it?`,
 			);
+			expect(question.header).toMatch(/^[0-9a-f]{8}\.q$/);
+			expect(question.options.map(({ label }) => label)).toEqual([YES, NO]);
 			expect(asked.envelope.next).toMatch(/^none \(/);
 			// The ordinary checkpoint's yes, and a no to the real question, are no waiver.
-			answer(w.dir, "Accept this slice?", "Accept without proof");
-			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
-			answer(w.dir, question.question, "Do not accept");
-			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
+			answer(w.dir, ownQuestion("Accept this slice?", YES), YES);
+			expect(accept(w.dir, ...call(w)).envelope.data.question).toEqual(
+				question,
+			);
+			answer(w.dir, question, NO);
+			const no = accept(w.dir, ...call(w));
+			expect(no.exitCode).toBe(1);
+			expect(no.envelope.data.question).toBeNull();
+			expect(no.envelope.data.reason).toContain(
+				"does not accept it without that proof",
+			);
 			expect(recordsIn(w.dir)).toEqual([]);
 
-			answer(w.dir, question.question, question.options[0].label);
+			answer(w.dir, question, YES);
 			const done = accept(w.dir, ...call(w));
 			expect(done.exitCode).toBe(0);
 			const unproven = { proofs: ["parse-v1 B2 (red)"], reason: WHY };
@@ -83,10 +109,6 @@ describe("accepting without a proof, knowingly", () => {
 		TIMEOUT,
 	);
 
-	const YES = "Accept without proof";
-	const NO = "Do not accept";
-	const MINUTE = 60_000;
-
 	/** The slice, its files and its build only in a linked worktree; the developer's window
 	    stands in the main checkout. The question was printed. */
 	const fromWindow = () => {
@@ -96,7 +118,7 @@ describe("accepting without a proof, knowingly", () => {
 		git(w.dir, "worktree", "add", "-q", linked, "feat/s1");
 		renameSync(join(w.dir, ".odin"), join(linked, ".odin"));
 		const run = () => accept(linked, ...call(w));
-		const { question } = run().envelope.data.question;
+		const { question } = run().envelope.data;
 		// Wherever they are kept: with `.odin/` ignored, that is the main checkout.
 		const records = () => acceptancesOf(`${linked}/${S1}`).all;
 		return { ...w, linked, run, question, records };
@@ -106,11 +128,6 @@ describe("accepting without a proof, knowingly", () => {
 		"in a linked worktree, the yes given in the main checkout's window counts, and the record says it was that one",
 		() => {
 			const w = fromWindow();
-			// Older, in the linked worktree, to another question.
-			answer(w.linked, "Which games?", "Old", {
-				ago: MINUTE,
-				session: "linked",
-			});
 			answer(w.dir, w.question, YES, { session: "window" });
 			const check = accept(w.linked, "--check", ...call(w));
 			expect(check.exitCode, JSON.stringify(check.envelope)).toBe(0);
@@ -122,7 +139,7 @@ describe("accepting without a proof, knowingly", () => {
 				questions: [
 					{
 						question_sha256: createHash("sha256")
-							.update(w.question)
+							.update(w.question.question)
 							.digest("hex"),
 						answer: YES,
 					},
@@ -134,32 +151,27 @@ describe("accepting without a proof, knowingly", () => {
 	);
 
 	it(
-		"nothing else in the main checkout counts: another question or label, a stale answer, another worktree or repository",
+		"nothing else counts: another question or label, a stale answer, another repository",
 		() => {
 			const w = fromWindow();
 			const refuses = (why) => {
 				const out = w.run();
 				expect(out.exitCode, why).toBe(1);
-				expect(out.envelope.data.question.question, why).toBe(w.question);
+				expect(out.envelope.data.question, why).toEqual(w.question);
 			};
-			answer(w.dir, `${w.question} `, YES);
-			refuses("another question");
-			for (const label of ["Accept", "1. Accept", NO, "other", null]) {
-				answer(w.dir, w.question, label);
-				refuses(`the label ${label}`);
-			}
-			answer(w.dir, w.question, YES, { ago: 16 * MINUTE });
+			answer(w.dir, w.question, YES, { ago: 25 * 60 * MINUTE });
 			refuses("stale");
 			const elsewhere = world(temp());
 			answer(elsewhere.dir, w.question, YES);
-			refuses("no answer of this repository");
-			answer(w.dir, w.question, YES, { worktree: elsewhere.dir });
-			refuses("an answer from another repository");
-			rmSync(join(gitDirOf(w.dir), "odin/last-answer.json"));
-			const third = `${w.dir}-third`;
-			git(w.dir, "worktree", "add", "-q", "-b", "third", third, "main");
-			answer(third, w.question, YES);
-			refuses("an answer in a third worktree");
+			refuses("another repository");
+			answer(w.dir, { ...w.question, header: "No proof" }, YES);
+			refuses("a question without the id");
+			answer(w.dir, { ...w.question, header: "0badc0de.q" }, YES);
+			refuses("another id");
+			for (const label of ["Accept", "1. Accept", "other", `${YES}, but`]) {
+				answer(w.dir, w.question, label);
+				refuses(`the label ${label}`);
+			}
 			expect(w.records()).toEqual([]);
 		},
 		TIMEOUT,
@@ -193,84 +205,57 @@ describe("accepting without a proof, knowingly", () => {
 		["the main checkout", "the linked worktree", "dir", "linked"],
 		["the linked worktree", "the main checkout", "linked", "dir"],
 	])(
-		"a yes in %s does not outlive a newer answer to anything else in %s",
+		"a yes in %s does not outlive changes asked for since in %s; an answer to anything else leaves it",
 		(_yes, _newer, yes, newer) => {
 			const w = fromWindow();
-			answer(w[yes], w.question, YES, { ago: MINUTE });
-			for (const [question, picked] of [
-				["Approve the changed contract?", "Approve"],
-				["Accept this slice?", "Request changes"],
-			]) {
-				answer(w[newer], question, picked);
-				const out = w.run();
-				expect(out.exitCode, picked).toBe(1);
-				expect(out.envelope.data.question.question).toBe(w.question);
-			}
-			expect(w.records()).toEqual([]);
 			answer(w[yes], w.question, YES);
-			rmSync(join(gitDirOf(w[newer]), "odin/last-answer.json"));
+			const changes = "Request changes";
+			const other = ownQuestion("Accept this slice?", "Accept", changes);
+			answer(w[newer], other, changes, { ago: -1_000 });
+			const out = w.run();
+			expect(out.exitCode).toBe(1);
+			expect(out.envelope.data.question).toEqual(w.question);
+			expect(w.records()).toEqual([]);
+			answer(w[yes], w.question, YES, { ago: -2_000 });
+			answer(w[newer], ownQuestion("Commit now?", "Yes"), "Yes", {
+				ago: -3_000,
+			});
 			expect(w.run().exitCode).toBe(0);
 		},
 		TIMEOUT,
 	);
 
-	/** Marks the last answer of `dir` as one that `odin run --answer-to` moved there. */
-	const moved = (dir, mark) => {
-		const file = join(gitDirOf(dir), "odin/last-answer.json");
-		const last = JSON.parse(readFileSync(file, "utf-8"));
-		put(
-			gitDirOf(dir),
-			"odin/last-answer.json",
-			JSON.stringify({ ...last, ...mark }),
-		);
-	};
-
 	it.each([
-		[
-			"a decision",
-			{
-				decision: {
-					id: "0badc0de.d",
-					state: "approve",
-					feature: "beta",
-					file: null,
-					grants: "approve",
-				},
-			},
-		],
-		["the question of a session", { question_at: null }],
+		["asks for changes to the slice ends", "alpha", "2. Request changes", 1],
+		["accepts the slice itself ends", "alpha", "1. Accept", 1],
+		["is about another feature leaves", "beta", "2. Request changes", 0],
 	])(
-		"a yes does not outlive a newer answer to %s that odin run moved to another worktree",
-		(_what, mark) => {
+		"a later decision that odin run kept in another worktree and that %s the yes",
+		(_what, feature, label, exitCode) => {
 			const w = fromWindow();
 			const third = `${w.dir}-third`;
 			git(w.dir, "worktree", "add", "-q", "-b", "third", third, "main");
-			const lastIn = (dir) => join(gitDirOf(dir), "odin/last-answer.json");
-			for (const yes of [w.linked, w.dir]) {
-				// The contract was approved a moment ago, so the yes is from now and the
-				// other one a little ahead, as another process's clock may be.
-				answer(yes, w.question, YES);
-				answer(third, "Which one?", "1. Approve", { ago: -4_000 });
-				moved(third, mark);
-				const out = w.run();
-				expect(out.exitCode, JSON.stringify(out.envelope)).toBe(1);
-				expect(out.envelope.data.question.question).toBe(w.question);
-				rmSync(lastIn(yes));
-			}
-			expect(w.records()).toEqual([]);
-
-			answer(w.linked, w.question, YES);
-			put(gitDirOf(third), "odin/last-answer.json", "{");
-			const broken = w.run();
-			expect(broken.exitCode).toBe(2);
-			expect(JSON.stringify(broken.envelope)).toMatch(/not JSON/);
-
-			// An older one, and one that the window of that worktree got itself, end nothing.
-			answer(third, "Which one?", "1. Approve", { ago: MINUTE });
-			moved(third, mark);
-			expect(accept(w.linked, "--check", ...call(w)).exitCode).toBe(0);
-			answer(third, "Which one?", "1. Approve", { ago: -4_000 });
-			expect(w.run().exitCode).toBe(0);
+			answer(w.dir, w.question, YES);
+			const grants = label === "1. Accept" ? "accept" : null;
+			const decision = {
+				...{ id: "0badc0de.d", state: "accept", feature, file: null },
+				...{ grants, asks: "accept", commits: [w.Y] },
+			};
+			const last = {
+				at: new Date(Date.now() + 2_000).toISOString(),
+				session_id: "run",
+				worktree: third,
+				questions: [
+					{
+						header: decision.id,
+						question_sha256: "0".repeat(64),
+						answer: label,
+					},
+				],
+				decision,
+			};
+			put(gitDirOf(third), "odin/last-answer.json", JSON.stringify(last));
+			expect(w.run().exitCode).toBe(exitCode);
 		},
 		TIMEOUT,
 	);
@@ -279,13 +264,14 @@ describe("accepting without a proof, knowingly", () => {
 		"a yes given before the contract that holds now was approved does not count",
 		() => {
 			const w = owing();
-			const { question } = accept(w.dir, ...call(w)).envelope.data.question;
+			const { question } = accept(w.dir, ...call(w)).envelope.data;
 			answer(w.dir, question, YES, { ago: MINUTE });
 			expect(recordApproval(w.s1, ["parse-v1"], w.dir).decision).toBe(
 				"recorded",
 			);
 			const out = accept(w.dir, ...call(w));
 			expect(out.exitCode, JSON.stringify(out.envelope)).toBe(1);
+			expect(out.envelope.data.question).toEqual(question);
 			expect(recordsIn(w.dir)).toEqual([]);
 			answer(w.dir, question, YES);
 			expect(accept(w.dir, ...call(w)).exitCode).toBe(0);
@@ -299,25 +285,51 @@ describe("accepting without a proof, knowingly", () => {
 			const w = fromWindow();
 			answer(w.linked, w.question, YES);
 			put(gitDirOf(w.dir), "odin/last-answer.json", "{");
-			const out = w.run();
-			expect(out.exitCode).toBe(2);
-			expect(JSON.stringify(out.envelope)).toMatch(
-				/last-answer\.json: not JSON/,
-			);
+			const { exitCode, envelope } = w.run();
+			expect(exitCode).toBe(1);
+			expect(envelope.data.question).toBeNull();
+			expect(envelope.data.reason).toMatch(/last-answer\.json: not JSON/);
 			expect(w.records()).toEqual([]);
 		},
 		TIMEOUT,
 	);
 
 	it(
-		"in the main checkout, an answer in a linked worktree does not count",
+		"a call in the main checkout counts the yes that the window of a linked worktree got",
 		() => {
 			const w = owing();
-			const { question } = accept(w.dir, ...call(w)).envelope.data.question;
+			const check = accept(w.dir, "--check", ...call(w));
+			const { question } = check.envelope.data;
 			const linked = `${w.dir}-wt`;
 			git(w.dir, "worktree", "add", "-q", "-b", "other", linked, "main");
-			answer(linked, question, YES);
-			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
+			const panel = JSON.stringify({ questions: [question] });
+			answered(linked, "linked", panel, question.options[0].label);
+			const { exitCode, envelope } = accept(w.dir, ...call(w));
+			expect(exitCode, envelope.summary).toBe(0);
+			expect(envelope.data.provenance.session_id).toBe("linked");
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"the yes is for that slice, contract, commit and gap, and is no ordinary acceptance",
+		() => {
+			const w = owing();
+			const { question } = accept(w.dir, ...call(w)).envelope.data;
+			const kept = questionAt(commonDirOf(w.dir), question.header);
+			const [item] = kept.items;
+			const given = { at: "now", worktree: w.dir, header: question.header };
+			const answerIs = { ...given, ...kept, said: "yes" };
+			const about = { artifact: w.s1, kind: kept.kind, slice: item };
+			expect(saidOf(answerIs, about)).toEqual({ isYes: true });
+			for (const other of [
+				{ artifact: w.s1.replace("01-s1", "02-s2") },
+				{ kind: "accept" },
+				...["hash", "commit", "gap"].map((field) => ({
+					slice: { ...item, [field]: "another" },
+				})),
+			])
+				expect(saidOf(answerIs, { ...about, ...other })).toBeNull();
 		},
 		TIMEOUT,
 	);
@@ -327,7 +339,7 @@ describe("accepting without a proof, knowingly", () => {
 		() => {
 			const w = owing();
 			const { question } = accept(w.dir, ...call(w)).envelope.data;
-			answer(w.dir, question.question, question.options[0].label);
+			answer(w.dir, question, YES);
 			const Y2 = commit(w.dir, "src/a.mjs", "a\n", "more");
 			preflightAt(w.dir, Y2, "acceptable", on(w));
 			redAt(w.dir, Y2, "B1", on(w));
@@ -377,10 +389,10 @@ describe("accepting without a proof, knowingly", () => {
 			expect(question.question).toBe(
 				`Slice 01-s1 of feature alpha at commit ${short(w.Y)}: ${passes("parse-v1 B2 (red)")}. The reason given: ${why}. Accept the slice without it?`,
 			);
-			answer(w.dir, "Accept this slice?", "Accept without proof");
+			answer(w.dir, ownQuestion("Accept this slice?", YES), YES);
 			expect(waive().exitCode).toBe(1);
 			expect(recordsIn(w.dir)).toEqual([]);
-			answer(w.dir, question.question, question.options[0].label);
+			answer(w.dir, question, YES);
 			expect(waive().envelope.data).toMatchObject({
 				decision: "recorded",
 				unproven: { proofs: ["parse-v1 B2 (red)"], reason: why },
@@ -395,7 +407,7 @@ describe("accepting without a proof, knowingly", () => {
 		() => {
 			const w = owing();
 			const { question } = accept(w.dir, ...call(w)).envelope.data;
-			answer(w.dir, question.question, question.options[0].label);
+			answer(w.dir, question, YES);
 			redAt(w.dir, w.Y, "B2", { ...on(w), bucket: "passed" });
 			expect(accept(w.dir, ...call(w)).exitCode).toBe(1);
 			expect(recordsIn(w.dir)).toEqual([]);
@@ -465,7 +477,7 @@ describe("accepting without a proof, knowingly", () => {
 	it("the question names both tests of a behaviour when one broke and one passed without the code", () => {
 		const place = { file: `${S1}`, commit: bareBuilt.candidate };
 		const missing = missingOf(bareLook([BROKEN, PASSED]), bareBuilt);
-		expect(waiverQuestion(place, missing, WHY).question).toContain(
+		expect(waiverQuestion(place, missing, WHY).question.question).toContain(
 			`the proof of parse-v1 B1 (tests/a.test.mjs::B1: 0) (red) ran and does not tell: no report, and ${passes("parse-v1 B1 (tests/a.test.mjs::B1: 1) (red)")}.`,
 		);
 	});
@@ -479,12 +491,9 @@ describe("accepting without a proof, knowingly", () => {
 			const { question } = accept(w.dir, ...call(w)).envelope.data.question;
 			const missing = "no program has seen the proof of parse-v1 B1 (red)";
 			const passed = passes("parse-v1 B2 (red)");
-			const said = `${passed}, and ${missing}. The reason given: ${WHY}.`;
-			expect(question).toContain(said);
-			// An older odin asked it in the other order: a yes to that text still counts.
-			const older = `${missing}, and ${passed}. The reason given: ${WHY}.`;
-			answer(w.dir, question.replace(said, older), YES);
-			expect(accept(w.dir, ...call(w)).exitCode).toBe(0);
+			expect(question).toContain(
+				`${passed}, and ${missing}. The reason given: ${WHY}.`,
+			);
 		},
 		TIMEOUT,
 	);

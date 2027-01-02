@@ -65,6 +65,27 @@ export declare const printedFor: (
 	root: string,
 	asked: Asked,
 ) => Question;
+/** The developer's yes to just this, or `note` with why there is none and the question to
+    ask, null where asking changes nothing. */
+export declare const provenanceFor: (
+	artifact: string,
+	root: string,
+	options: {
+		readonly kind: "waive";
+		readonly slice: {
+			readonly hash: string;
+			readonly commit: string;
+			readonly gap: string;
+		};
+		readonly asked: () => Asked;
+	},
+) => {
+	readonly provenance: Provenance | null;
+	readonly note: string | null;
+	/** When the question of that yes was asked; only from `odin run`. */
+	readonly question_at?: string | null;
+	readonly question?: Question | null;
+};
 export declare const recordApproval: (
 	artifact: string,
 	slices?: readonly string[],

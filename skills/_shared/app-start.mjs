@@ -5,12 +5,14 @@
 // the note says what is known, "if", and shows the same line with a place for the build.
 //
 // An app is started when the test's Playwright config has a `webServer`, or when the test
-// file itself uses `_electron`, both read as text outside comments and strings.
+// file, or one it imports by a relative path, uses `_electron`, both read as text outside
+// comments and strings.
 //
 // Importable: appStartNotes. Pure Node built-ins.
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { electronFile, opensWindows } from "./electron-launch.mjs";
 import { codeOf, configsIn, isDefaultName } from "./playwright-configs.mjs";
 import { runnerFor } from "./runners.mjs";
 import { shellLine, shellWord } from "./shell-word.mjs";
@@ -42,9 +44,10 @@ const starterOf = (root, path, config) => {
 	const file = configAt(root, place);
 	if (file !== undefined && uses(root, file, /\bwebServer\b/))
 		return `${file} starts an app (webServer)`;
-	return uses(root, path, /\b_electron\b/)
-		? `${path} starts an app (_electron)`
-		: undefined;
+	const launcher = electronFile(root, path);
+	return launcher === undefined
+		? undefined
+		: `${launcher} starts an app (_electron)`;
 };
 
 /** The words of `tail` (runnerTail) as a shell line with a place for a build in front of
@@ -57,12 +60,14 @@ const withBuild = (tail) => {
 };
 
 /** One note per test of `paths` that starts an app, for the re-proof line ending in
-    `tail`; `repo` is the repository root and its checked .odin/config.json. */
+    `tail`, and one that its windows open for an Electron app (electron-launch.mjs); `repo` is the repository root and its checked .odin/config.json. */
 export const appStartNotes = ({ root, config }, paths, tail) =>
 	paths.flatMap((path) => {
 		const starter = starterOf(root, path, config);
 		if (starter === undefined) return [];
+		const launcher = electronFile(root, path);
 		return [
+			...(launcher === undefined ? [] : [opensWindows(path, launcher)]),
 			`the reprove line for ${path} builds nothing in its clean copy, and ${starter}. If that app runs from a build, replace everything from \`${tail[0]}\` on with: ${withBuild(tail)}. Start the build tool with node, not with the package manager, which may install through the links, and add --link <folder>/node_modules for each other package the build bundles`,
 		];
 	});

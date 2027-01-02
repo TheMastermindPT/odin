@@ -1,6 +1,7 @@
 // playwright-report.mjs — reads a Playwright JSON report (`--reporter=json`) into the
 // per-test records reprove-red.mjs buckets, the same shape its JUnit reader gives:
-// `{ classname, name, failed, failure?, skipped }` (`failure` the reason, absent when blank). Playwright's JUnit report is not used, since
+// `{ classname, name, failed, failure?, skipped }` (`failure` the reason, absent when blank;
+// `unlaunched` on a test whose app or browser never started, odin#131). Playwright's JUnit report is not used, since
 // a spec that fails to load stops the run and leaves no trace in it; the JSON report
 // names that spec in its `errors`.
 //
@@ -60,6 +61,31 @@ const failureOf = (test) => {
 	return error ? firstLine(error.message) || undefined : "unexpected outcome";
 };
 
+const TIMED_OUT = /^(?:Test timeout of|"\w+" hook timeout)/;
+/** A failed launch, or the line of a code frame that was launching when the time ran out. */
+const LAUNCH =
+	/\b(?:electron|browserType)\.launch\w*: |^\s*>\s*\d+ \|.*\.launch\w*\s*\(/m;
+
+/** True when an attempt ended because its app or browser did not start: that is its first
+    error, or its time ran out while it was starting. */
+const isUnlaunched = (result) => {
+	const errors = [result.error, ...(result.errors ?? [])].filter(Boolean);
+	const texts = errors.map(({ message }) => plainText(message));
+	return TIMED_OUT.test(firstLine(texts[0]))
+		? texts.some((text) => LAUNCH.test(text))
+		: LAUNCH.test(firstLine(texts[0]));
+};
+
+/** True for a failed test that no attempt got past the launch of its app (odin#131). */
+const neverLaunched = (test) => {
+	const attempts = (test.results ?? []).filter(errorOf);
+	return (
+		test.status === "unexpected" &&
+		attempts.length > 0 &&
+		attempts.every(isUnlaunched)
+	);
+};
+
 const isSkipped = (test) =>
 	test.status === "skipped" ||
 	(test.status === "expected" && test.expectedStatus === "skipped");
@@ -73,6 +99,7 @@ const suiteRecords = (suite, titles, path) => {
 			failed: test.status === "unexpected",
 			failure: failureOf(test),
 			skipped: isSkipped(test),
+			...(neverLaunched(test) ? { unlaunched: true } : {}),
 		})),
 	);
 	const nested = (suite.suites ?? []).flatMap((child) =>

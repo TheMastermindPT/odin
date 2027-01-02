@@ -63,9 +63,15 @@ const wholeRun = (result) => {
 	}
 };
 
-/** One named test's line in a reason: its id, why, and its own failure line. */
-const testReason = ({ id, bucket, reason }) =>
-	`${id}: ${NOT_HELD[bucket]}${reason === undefined ? "" : ` (${reason})`}`;
+/** One named test's line in a reason: its id, why, and its own failure line. A test that is
+    not there has a reason only when its whole file is not (the runner collected none), which
+    says more than the bucket. */
+const testReason = ({ id, bucket, reason }) => {
+	if (reason === undefined) return `${id}: ${NOT_HELD[bucket]}`;
+	return bucket === "not-found"
+		? `${id}: ${reason}`
+		: `${id}: ${NOT_HELD[bucket]} (${reason})`;
+};
 
 /** The verdict on named tests none of which failed the pin, some `unavailable`. */
 const unavailableVerdict = (result, unavailable) => {

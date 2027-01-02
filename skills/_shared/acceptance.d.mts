@@ -3,6 +3,9 @@
 import type { LastAnswer, Provenance } from "./approval.mjs";
 import type { Question } from "./bound-question.mjs";
 
+/** A yes of the developer, and when its question was asked, where that is told. */
+export type HumanYes = Omit<LastAnswer, "worktree">;
+
 /** One acceptance as it is kept on disk. */
 export type AcceptanceRecord = {
 	/** The full id of the accepted commit. */
@@ -74,9 +77,9 @@ export declare const recordAcceptance: (
 		readonly checked?: boolean;
 		/** What the question tells the developer beside the slice. */
 		readonly notes?: readonly string[] | undefined;
-		/** The human answer that the caller matched with the very question it asked: the
-		    record comes from this one, and no other is looked for. */
-		readonly answer?: LastAnswer | undefined;
+		/** The yes that the caller matched with the very question it asked: the record
+		    comes from this one, and no other is looked for. */
+		readonly answer?: HumanYes | undefined;
 		readonly now?: number;
 		readonly windowMs?: number;
 	},

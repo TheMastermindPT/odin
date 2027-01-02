@@ -13,9 +13,11 @@
 //     for a test, `null` (cannot tell) for whether the file holds it; noted. Never a test
 //     that is absent.
 //
-// Importable: locatePython, pythonIds, holdsPython, pythonTitlesFor, scannerValue.
+// Importable: locatePython, pythonIds, holdsPython, pythonTitlesFor, framePython,
+// scannerValue.
 
-import { locateTest } from "../test-ranges.mjs";
+import { locateTest, testFrame } from "../test-ranges.mjs";
+import { IN_TABLE } from "../test-tables.mjs";
 import {
 	hasTitle,
 	isTitledBy,
@@ -94,6 +96,22 @@ export const holdsPython = (facts, path, source, title) => {
 };
 
 const idOf = (def) => [...def.chain, def.name].join("::");
+
+/** testFrame's answer (test-ranges.mjs) for the test `title`. Where the scanner cannot see
+    what its tables hold and the facts can, `rows` is the text of the constants they name
+    (odin_facts.py), to compare too. */
+export const framePython = (facts, path, source, title) => {
+	const { inBlock, ...frame } = testFrame(source, title, path);
+	if (frame.unseen !== IN_TABLE) return frame;
+	const got = factsNoted(facts, path, source);
+	const [def] =
+		got.status === "ok"
+			? got.file.defs.filter((d) => idOf(d) === title.split("[")[0])
+			: [];
+	return typeof def?.rows === "string"
+		? { ...frame, rows: def.rows, unseen: inBlock }
+		: frame;
+};
 
 /** The pytest node ids a Python `title` names (pythonNodeIds's rule), from the facts: the
     title itself when it has `::`, none matches, or the file is broken. */

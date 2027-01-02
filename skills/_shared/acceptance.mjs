@@ -381,7 +381,7 @@ export const planAcceptance = (artifact, rev, root = process.cwd()) => {
     `root` is the caller's folder; `options` holds `evidence` (originOf), `notes` (what the
     question tells the developer beside the slice), `unproven` (what they accepted without,
     `{ proofs, reason }`), `checked` (true when the caller found every other proof on
-    record), `answer` (the human answer to the question that asked for that) and, for
+    record), `answer` (the yes to the question that asked for that) and, for
     tests, provenanceFor's clock. */
 export const recordAcceptance = (
 	artifact,

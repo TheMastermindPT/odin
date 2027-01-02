@@ -90,7 +90,7 @@ answer covers several files, name them all in one call and ask the one question 
 Ask it as it is given: its header, which is its id, and its options in their order with
 their numbers. You may translate its words, and put what the developer must see in a
 message or in front of it. A translated option without its number does not count. The id is made of the files, their contracts, and for an
-acceptance the commit and the notes: when one of them changes, run the check again and ask
+acceptance the commit and the notes (with `--unproven` also what is missing and the reason): when one of them changes, run the check again and ask
 the question it prints then.
 
 Record right after the yes, before you ask anything else, and put no question of
@@ -197,8 +197,8 @@ proving again is the repair.
 
 A proof that cannot be made here never stops the developer, but only they can let it go:
 `--unproven "<why>"` is refused first and prints the exact question in `data.question`.
-Ask it word for word. Only a fresh answer to that text with `Accept without proof` lets
-the same call record, and the record keeps the gap and the reason (`unproven`), which
+Ask it as it is given (**The Question That Records**). Only the answer
+`1. Accept without proof` to it lets the same call record, and the record keeps the gap and the reason (`unproven`), which
 `odin status` shows. Before you ask, show the developer in a message every sentence of
 `data.decision_notes` and every test that ran and failed, with its file and failure. When
 many proofs are missing the question is shortened: what never ran is cut first, and the
@@ -219,11 +219,9 @@ commit and no row fails there, and its question names them, their failures and w
 could not tell. Read them first, and say in the reason why they are the slice's.
 A red whose test did not fail properly on the base (`not-red`: not-found, skipped,
 failed-to-load, flaky, or mixed in any other way), a pin that is not green, and a preflight cannot be let go. When several tests of one behaviour did not hold, each is
-named on its own, and any one that failed blocks the waiver. For a slice in a linked
-worktree, the developer may answer in that worktree's window or in the main checkout's:
-run the call in the linked worktree both times. Only the newest answer of the two windows
-counts, so after a newer answer to anything else, also one that `odin run --answer-to` has moved
-to another worktree since, the question is asked again.
+named on its own, and any one that failed blocks the waiver. The
+developer may answer in a window of any worktree, as for every question that Odin prints.
+After `2. Do not accept` no question is printed for that gap: make the proof.
 
 It takes a feature's slice files and commits only. A flat brief, and a candidate kept as
 a frozen snapshot, have no record: write the acceptance (who, when, which candidate and

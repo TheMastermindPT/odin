@@ -11,7 +11,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { waiverQuestion } from "../src/accept-gate.ts";
 import { decisionOf, planAt } from "../src/run-decision.ts";
-import { accept, answer, on } from "./helpers/accept-fixtures.mjs";
+import { accept, on } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
@@ -25,6 +25,7 @@ import {
 	writtenSlice,
 } from "./helpers/next-fixtures.mjs";
 import { run, twoWorktrees } from "./helpers/run-window.mjs";
+import { answerTo } from "./helpers/said-yes.mjs";
 import { commonDirOf, put, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -63,11 +64,8 @@ const failing = (count) =>
 	proofs(count, () => ({ waivable: "red", told: FAILURE }));
 
 const ask = (missing, notes = [], place = PLACE) => {
-	const text = waiverQuestion(
-		{ ...place, decisionNotes: notes },
-		missing,
-		WHY,
-	).question;
+	const text = waiverQuestion({ ...place, decisionNotes: notes }, missing, WHY)
+		.question.question;
 	expect(text.length).toBeLessThanOrEqual(LIMIT);
 	return text;
 };
@@ -254,7 +252,7 @@ describe("the list of a long question", () => {
 			expect(readdirSync(w.lists)).toHaveLength(2);
 			const other = join(w.lists, "0123abcd-0123456789ab.md");
 			put(w.lists, "0123abcd-0123456789ab.md", "another slice\n");
-			answer(w.dir, question.question, "Accept without proof");
+			answerTo(w.dir, question, "1. Accept without proof");
 			expect(w.waive().exitCode).toBe(0);
 			expect(existsSync(other)).toBe(true);
 			expect(readdirSync(w.lists)).toHaveLength(1);
@@ -272,7 +270,7 @@ describe("the list of a long question", () => {
 			preflightAt(w.dir, Z, "acceptable", on(w));
 			const later = w.waive(WHY, Z).envelope.data.question.question;
 			const [name] = /[0-9a-f]{8}-[0-9a-f]{12}\.md/.exec(later);
-			answer(w.dir, question.question, "Accept without proof");
+			answerTo(w.dir, question, "1. Accept without proof");
 			expect(w.waive().exitCode).toBe(0);
 			expect(readdirSync(w.lists)).toEqual([name]);
 		},

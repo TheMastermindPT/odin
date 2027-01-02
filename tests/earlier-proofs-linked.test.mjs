@@ -2,7 +2,8 @@
 // `## TDD Evidence (implement)` links (odin#71). The record counts like the section;
 // a linked slice file adds only its own TDD Evidence; a link that leaves the
 // repository, through a symbolic link too, or a record that cannot be read, or a
-// `file:` link, is broken, never "no Touches line". Real temporary git repositories.
+// `file:` link, is broken, never "no Touches line". The repository is the checkout that
+// holds the slice file, also when the call runs in a linked worktree (odin#137). Real temporary git repositories.
 
 import {
 	appendFileSync,
@@ -14,6 +15,7 @@ import {
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { recordedTouches } from "../skills/_shared/slice-lines.mjs";
+import { runCli } from "../src/cli.ts";
 import {
 	cleanTemps,
 	editB3,
@@ -109,6 +111,81 @@ describe("a record linked from TDD Evidence (odin#71)", () => {
 		},
 		TEST_TIMEOUT,
 	);
+
+	describe("read from a linked worktree, the slice files in the main checkout (odin#137)", () => {
+		const IN_MAIN = "../../../../evidence/demo/slices/01-s1/tdd-record.md";
+		/** A feature whose `slice` links `target`, and a linked worktree at its candidate. */
+		const fromWorktree = (slice, target) => {
+			const f = feature({ mutate: editB3 });
+			appendFileSync(
+				join(f.repo, FEATURE, slice),
+				`\n- Evidence: [record](${target})\n`,
+			);
+			put(f.repo, ".odin/evidence/demo/slices/01-s1/tdd-record.md", ACK);
+			const wt = join(tempDir(), "wt");
+			gitIn(f.repo, "worktree", "add", "-q", "--detach", wt, f.candidate);
+			const { base, candidate, path } = f;
+			const call = `preflight --slice-file ${path.replaceAll("\\", "/")} --base ${base} --candidate ${candidate}`;
+			const odin = (line) => runCli(line.split(" "), { cwd: wt }).text;
+			return { ...f, wt, odin, preflight: () => odin(call) };
+		};
+		const LEAVES = "TDD Evidence link leaves the repository";
+
+		it(
+			"the record an earlier slice links beside itself is read by preflight and accept",
+			() => {
+				const w = fromWorktree("01-s1.md", IN_MAIN);
+				const data = JSON.parse(w.preflight());
+				expect(data.diagnostics.join("\n")).not.toContain(LEAVES);
+				expect(data.status).not.toBe("broken");
+				const file = `${w.repo}/${FEATURE}/03-s3.md`.replaceAll("\\", "/");
+				const asked = w.odin(`accept ${file} --commit ${w.candidate} --check`);
+				expect(asked).not.toContain(LEAVES);
+				expect(JSON.parse(asked).status).not.toBe("broken");
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"its Touches line counts as it does from the main checkout",
+			() => {
+				const w = fromWorktree("03-s3.md", IN_MAIN);
+				expect(recordedTouches(w.path, w.wt)).toEqual([ACK.trim()]);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"a link that leaves the main checkout is refused, into the worktree too",
+			() => {
+				const outside = tempDir();
+				put(outside, "s3.md", ACK);
+				const up = "../".repeat(6);
+				const w = fromWorktree(
+					"01-s1.md",
+					`${up}${outside.split(/[\\/]/).pop()}/s3.md`,
+				);
+				expect(w.preflight()).toContain(LEAVES);
+
+				put(w.wt, "s3.md", ACK);
+				const holder = w.wt.split(/[\\/]/).at(-2);
+				appendFileSync(w.path, `\n- Evidence: [r](${up}${holder}/wt/s3.md)\n`);
+				expect(() => recordedTouches(w.path, w.wt)).toThrow(LEAVES);
+			},
+			TEST_TIMEOUT,
+		);
+
+		it(
+			"a slice file of another repository is judged against the one of the call",
+			() => {
+				const w = fromWorktree("03-s3.md", IN_MAIN);
+				const other = tempDir();
+				gitIn(other, "init", "-q");
+				expect(() => recordedTouches(w.path, other)).toThrow(LEAVES);
+			},
+			TEST_TIMEOUT,
+		);
+	});
 
 	it.each([
 		["the slice file itself", "03-s3.md"],

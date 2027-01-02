@@ -1,7 +1,7 @@
 // waiver-gaps.ts: the missing proofs of a slice by what happened to them, for the question
 // that lets the developer accept without them (waiver-text.ts, waiver-short.ts).
 //
-// Importable: gapsIn, gapText, headOf, isFailure, partsOf, WORST_FIRST, OLDER_ORDER, Gap, Kind.
+// Importable: gapsIn, gapText, headOf, isFailure, partsOf, WORST_FIRST, Gap, Kind.
 
 import type { Missing } from "./next-state.ts";
 
@@ -52,14 +52,6 @@ export const WORST_FIRST: readonly Kind[] = [
 	"untold",
 	"green",
 	"unmade",
-];
-export const OLDER_ORDER: readonly Kind[] = [
-	"unmade",
-	"untold",
-	"red",
-	"mixed",
-	"failed",
-	"green",
 ];
 
 const FAILURES: ReadonlySet<Kind> = new Set([

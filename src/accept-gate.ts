@@ -10,29 +10,24 @@
 // The developer may accept without a proof that cannot be made here, or whose test passes
 // without the slice's code, fails on its commit, or was red in rows Odin cannot tell to be
 // its own (`--unproven`), only by answering the question this module
-// writes: it names the feature, the slice, the commit, what is missing and why; the cycle
-// hook keeps the sha256 of the text that was asked, and only that text with that answer
-// counts. An ordinary "Accept" never does, nor a yes given for another commit. The answer
-// may be the worktree's or the main checkout's (odin#103): the newest answer of the two
-// decides, whatever it is about, and only one given since the contract was approved. A yes
-// does not outlive a newer answer that `odin run --answer-to` moved to another worktree.
+// writes: it names the feature, the slice, the commit, what is missing and why. Its header is
+// an id made of all that (bound-question.mjs), so its answer counts from a window in any
+// worktree, and for nothing else: an ordinary "Accept" never does, nor a yes given for
+// another commit, contract or gap, or before the contract was approved.
 //
 // The words of the question are waiver-text.ts's, the list it names when it is long
 // waiver-list.ts's.
 //
 // Importable: missingAt, waiverQuestion, waivedBy.
 
-import { createHash } from "node:crypto";
-import type { Unproven } from "../skills/_shared/acceptance.mjs";
-import type { LastAnswer } from "../skills/_shared/approval.mjs";
+import type { HumanYes, Unproven } from "../skills/_shared/acceptance.mjs";
+import { printedFor, provenanceFor } from "../skills/_shared/approval.mjs";
+import {
+	type Question,
+	waiveQuestion,
+} from "../skills/_shared/bound-question.mjs";
 import { realPosix } from "../skills/_shared/real-path.mjs";
 import { SUITE_PROOF, suiteOwedBy } from "./hand-merge.ts";
-import {
-	type HumanAnswer,
-	humanAnswerAt,
-	mainAnswerAt,
-	movedAnswersAt,
-} from "./human-answer.ts";
 import { type NextReads, readNext } from "./next-read.ts";
 import {
 	keptText,
@@ -55,6 +50,8 @@ export type AcceptPlace = {
 	readonly commit: string;
 	readonly worktree: string;
 	readonly cwd: string;
+	/** The hash of the contract that holds now. */
+	readonly hash: string;
 	/** When the contract that holds now was approved (ms), if that is told. */
 	readonly approvedAt: number | undefined;
 	/** The proofs it was accepted without before a review fix voided that, which are not
@@ -167,73 +164,52 @@ const missingSuite = (gate: SliceGate, commit: Rev): Missing[] => {
 	];
 };
 
-const WITHOUT = "Accept without proof";
-
-/** The question the developer answers to accept without `missing`, as AskUserQuestion
-    takes it. */
+/** The question the developer answers to accept without `missing`, and what it covers. */
 export const waiverQuestion = (
-	place: WaiverPlace,
+	place: WaiverPlace & { readonly hash: string },
 	missing: readonly Missing[],
 	why: string,
-) => ({
-	header: "No proof",
-	question: waiverTexts(place, missing, why).question,
-	options: [
-		{
-			label: WITHOUT,
-			description: "The gap and this reason are kept in the acceptance record.",
-		},
-		{ label: "Do not accept", description: "The slice stays open." },
-	],
-});
-
-/** The answer found, if any. Throws when it cannot be read. */
-const usableIn = (found: HumanAnswer): readonly LastAnswer[] => {
-	if (found.kind === "problem") throw new Error(found.problem);
-	return found.kind === "usable" ? [found.last] : [];
+) => {
+	const { file: artifact, hash, commit } = place;
+	const { question: text, gap } = waiverTexts(place, missing, why);
+	return waiveQuestion({ artifact, hash, commit, gap }, text);
 };
 
-/** Whether an answer, of which only the questions asked here are left, says yes to them. */
-const isYes = ({ questions }: Pick<LastAnswer, "questions">): boolean =>
-	questions.length > 0 && questions.every(({ answer }) => answer === WITHOUT);
+/** The yes to that question, or why there is none and the question to ask, null where asking
+    changes nothing. */
+export type WaiverAnswer =
+	| { readonly answer: HumanYes }
+	| {
+			readonly answer: null;
+			readonly note: string;
+			readonly question: Question | null;
+	  };
 
-const sha256 = (text: string): string =>
-	createHash("sha256").update(text).digest("hex");
-
-/** The human answer that says yes to the very question about `missing` and `why`, as it is
-    asked now or as an older odin asked it (waiver-text.ts), or null: the newest answer of
-    the worktree and of the main checkout, whose window may drive the worktree. Each window
-    keeps only its last answer, so a newer one to anything else (a contract approved since,
-    changes asked for, a no that it replaced) ends an older yes: the question is asked
-    again. So does the approval of the contract, which may leave no answer of its own: a yes
-    given before it was about the contract before. Of two given at once, both must say yes.
-    An answer that `odin run` moved out of its window to another worktree since then ends
-    the yes too: it took the place of what that window had, which may have been a no.
-    Throws when one of them cannot be read. */
+/** What the developer answered to the very question about `missing` and `why`, in any
+    worktree, by the rules of every question that Odin prints (approval.mjs provenanceFor).
+    A yes given before the contract was approved was about the contract before, and so was
+    one whose question was asked before that. */
 export const waivedBy = (
 	place: AcceptPlace,
 	missing: readonly Missing[],
 	why: string,
-): LastAnswer | null => {
-	const { file, worktree, approvedAt } = place;
-	const now = Date.now();
-	const { question, older } = waiverTexts(place, missing, why);
-	const asked = [question, older].map(sha256);
-	const answers = [humanAnswerAt, mainAnswerAt].flatMap((read) =>
-		usableIn(read(file, worktree, now)),
-	);
-	const newest = Math.max(...answers.map(({ at }) => Date.parse(at)));
-	if (approvedAt !== undefined && newest < approvedAt) return null;
-	const last = answers
-		.filter(({ at }) => Date.parse(at) === newest)
-		.map((one) => ({
-			...one,
-			questions: one.questions.filter((q) => asked.includes(q.question_sha256)),
-		}));
-	const [yes] = last;
-	if (yes === undefined || !last.every(isYes)) return null;
-	const isOver = movedAnswersAt(file, worktree).some(
-		({ at }) => Date.parse(at) >= newest,
-	);
-	return isOver ? null : yes;
+): WaiverAnswer => {
+	const { file, worktree, approvedAt = 0 } = place;
+	const asked = waiverQuestion(place, missing, why);
+	const found = provenanceFor(file, worktree, {
+		kind: "waive",
+		slice: asked.items[0],
+		asked: () => asked,
+	});
+	const { provenance, question_at = null, note, question } = found;
+	if (provenance === null)
+		return { answer: null, note: note ?? "", question: question ?? null };
+	const { asked_at: at, session_id, questions } = provenance;
+	if (Date.parse(question_at ?? at) >= approvedAt)
+		return { answer: { at, session_id, questions, question_at } };
+	return {
+		answer: null,
+		note: "the contract was approved again after that question was asked: ask the question given here",
+		question: printedFor(file, worktree, asked),
+	};
 };

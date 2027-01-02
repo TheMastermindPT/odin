@@ -9,6 +9,7 @@
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { sinceBase } from "../skills/_shared/changed-tests.mjs";
+import { testFacts } from "../skills/_shared/facts/test-facts.mjs";
 import { repoViews } from "../skills/_shared/repo-view.mjs";
 import { unchangedReds } from "../skills/_shared/reprove-unchanged.mjs";
 import { runPreflight } from "../skills/_shared/slice-preflight.mjs";
@@ -23,6 +24,7 @@ import {
 	tempDir,
 } from "./fixtures/reprove-red-harness.mjs";
 import { runOdin } from "./helpers/odin.ts";
+import { itPython } from "./helpers/real-python.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
 afterEach(cleanup);
@@ -111,6 +113,22 @@ describe("odin preflight: the tests found by a behaviour's id", () => {
 				"tests/a.test.mjs::B38: an old name",
 				"tests/test_a.py::test_b38_old_name",
 			]);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"an unchanged it.each over a constant of its file is left out, no red owed (odin#132)",
+		() => {
+			const old =
+				'const ROW = { n: 1 };\nit.each([ROW])("B38: old $n", () => {});\n';
+			const s = slice(
+				{ "tests/a.test.mjs": old },
+				{ "tests/a.test.mjs": old + NEW_JS },
+			);
+			const result = preflight(s, B38);
+			expect(result.unchecked).toEqual([]);
+			expect(testsIn(result)).toEqual(["tests/a.test.mjs::B38: rounds"]);
 		},
 		TIMEOUT,
 	);
@@ -274,6 +292,156 @@ describe("sinceBase", () => {
 	])("%s can still be unchanged", (_name, test, text) => {
 		expect(stateOf(test, text, `${text}\n`)).toBe("unchanged");
 	});
+
+	// A table that names constants of its own file (odin#132), read with no repository.
+	const toldFrom = ([path, title], before, after) => {
+		const facts = testFacts({ root: tempDir() });
+		const view = (text) => ({
+			tree: new Set([path]),
+			sourceOf: () => text,
+			facts,
+		});
+		return sinceBase({ ...view(after), base: view(before) }, path, title).state;
+	};
+	const EACH = 'it.each(ROWS)("B38: r", () => {});';
+	const PY_ROWS =
+		'@pytest.mark.parametrize("n", ROWS)\ndef test_b38_r(n):\n    assert n\n';
+	const PY_FN = [PY_FILE, "test_b38_r"];
+	const PY_HEAD = "import pytest\n\n";
+	const expectCompared = (test, text, added) => {
+		expect(toldFrom(test, text, `${text}${added}`)).toBe("unchanged");
+		const other = text.replace("[1]", "[1, 2]");
+		expect(toldFrom(test, text, other)).toBe("changed");
+	};
+
+	it.each([
+		["a constant", `const ROWS = [1];\n${EACH}`],
+		["one below it", `describe("g", () => { ${EACH} });\nconst ROWS = [1];`],
+		["a spread", `const ROWS = [1];\n${EACH.replace("ROWS", "[...ROWS, 0]")}`],
+		[
+			"a tagged one",
+			`const ROWS = [1];\nit.each\`n\n\${ROWS}\`("B38: r", fn);`,
+		],
+		["a describe's", `const ROWS = [1];\n${group("describe.each(ROWS)")}`],
+		["a name it uses", `const N = [1];\nconst ROWS = [...N];\n${EACH}`],
+		[
+			"one other tests read",
+			`const ROWS = [1];\nit.each(ROWS)("b", fn);\nit("c", () => { expect(go(ROWS)).toBe(ROWS[0]); });\n${EACH}`,
+		],
+	])(
+		"a JS table over constants, %s: the same text is unchanged, another is changed",
+		(_name, text) => {
+			expectCompared(JS_TEST, text, '\nit("B39: new", fn);\n');
+			expectCompared(["tests/a.test.ts", "B38: r"], text, "\n");
+		},
+		TIMEOUT,
+	);
+
+	it.each([
+		["imported", 'import { ROWS } from "./rows.mjs";'],
+		["a dynamic import", 'const ROWS = (await import("./rows.mjs")).default;'],
+		["built from an import", 'import { N } from "./n.mjs";\nconst ROWS = [N];'],
+		["built from a global", "const ROWS = [Date.now()];"],
+		["a let", "let ROWS = [1];\nROWS = [2];"],
+		["pushed to", "const ROWS = [1];\nROWS.push(2);"],
+		["assigned into", "const ROWS = [{ n: 1 }];\nROWS[0].n = 2;"],
+		["deleted from", "const ROWS = [{ n: 1 }];\ndelete ROWS[0].n;"],
+		[
+			"changed in a test",
+			'const ROWS = [{}];\nit("c", () => { ROWS[0].n++; });',
+		],
+		["changed in a hook", "const ROWS = [{}];\nbeforeEach(() => fill(ROWS));"],
+		["handed to a call", "const ROWS = [1];\nfillRows(ROWS);"],
+		[
+			"changed through another",
+			"const ROWS = [1];\nconst B = ROWS;\nB.push(2);",
+		],
+		[
+			"hidden",
+			"const ROWS = [1];\ndescribe('g', () => { const ROWS = go(); });",
+		],
+		["taken apart", "const { ROWS } = make();"],
+	])(
+		"a JS table over a name that is %s stays unsure",
+		(_name, head) => {
+			const text = `${head}\n${EACH}\n`;
+			expect(toldFrom(JS_TEST, text, `${text}\n`)).toBe("unsure");
+		},
+		TIMEOUT,
+	);
+
+	it("a function in a JS table is read too: what it names may have changed", () => {
+		const text =
+			'import { N } from "./n.mjs";\nit.each([() => N])("B38: r", fn);\n';
+		expect(toldFrom(JS_TEST, text, `${text}\n`)).toBe("unsure");
+		const own = text.replace(/^.*\n/, "const N = [1];\n");
+		expectCompared(JS_TEST, own, "\n");
+	});
+
+	it("a told table does not hide the loop that makes the test", () => {
+		const text = `const ROWS = [1];\nfor (const n of N) ${EACH}\n`;
+		expect(toldFrom(JS_TEST, text, `${text}\n`)).toBe("unsure");
+	});
+
+	for (const [name, head] of [
+		["a variable", "ROWS = [1]\n"],
+		["a typed one", "ROWS: list[int] = [1]\n"],
+		["a name it uses", "N = [1]\nROWS = [*N, pytest.param(2, id='b')]\n"],
+		[
+			"one other tests read",
+			"ROWS = [1]\ndef test_x():\n    assert go(ROWS)\n",
+		],
+	])
+		itPython(
+			`a pytest table over variables, ${name}: the same text is unchanged, another is changed`,
+			() =>
+				expectCompared(
+					PY_FN,
+					`${PY_HEAD}${head}${PY_ROWS}`,
+					"\ndef test_b39_new():\n    pass\n",
+				),
+			TIMEOUT,
+		);
+
+	itPython(
+		"a pytest mark held in a variable is followed too",
+		() => {
+			const held =
+				'N = [1]\ncases = pytest.mark.parametrize("n", N)\n\n@cases\n';
+			const text = `${PY_HEAD}${held}def test_b38_r(n):\n    assert n\n`;
+			expectCompared(PY_FN, text, "\n");
+		},
+		TIMEOUT,
+	);
+
+	for (const [name, head] of [
+		["imported", "from rows import ROWS\n"],
+		["under a star import", "ROWS = [1]\nfrom rows import *\n"],
+		["built from an import", "from n import N\nROWS = [N]\n"],
+		["set again", "ROWS = [1]\nROWS = [2]\n"],
+		["set with another", "ROWS = B = [1]\nB.append(2)\n"],
+		["added to", "ROWS = [1]\nROWS += [2]\n"],
+		["appended to", "ROWS = [1]\nROWS.append(2)\n"],
+		["assigned into", "ROWS = [[1]]\nROWS[0][0] = 2\n"],
+		["deleted from", "ROWS = [1]\ndel ROWS[0]\n"],
+		["changed in a test", "ROWS = [1]\ndef test_x():\n    ROWS.append(2)\n"],
+		["handed to a call", "ROWS = [1]\nfill(ROWS)\n"],
+		["changed through another", "ROWS = [1]\nB = ROWS\nB.append(2)\n"],
+		[
+			"set in a function",
+			"ROWS = [1]\ndef f():\n    global ROWS\n    ROWS = []\n",
+		],
+		["set in a block", "if go():\n    ROWS = [1]\n"],
+		["looped over", "ROWS = [[1]]\nfor r in ROWS:\n    r.append(2)\n"],
+	])
+		itPython(
+			`a pytest table over a name that is ${name} stays unsure`,
+			() => {
+				const text = `${PY_HEAD}${head}\n${PY_ROWS}`;
+				expect(toldFrom(PY_FN, text, `${text}\n`)).toBe("unsure");
+			},
+			TIMEOUT,
+		);
 
 	it("a file git cannot read is broken with its own message, never unchanged", () => {
 		const s = slice(

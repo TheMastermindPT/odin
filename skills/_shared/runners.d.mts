@@ -7,7 +7,11 @@ export type RunnerOptions = { readonly config?: OdinConfig };
 
 /** The runner tail of a re-proof line as words, or why none can be named. */
 export type RunnerTail =
-	| { readonly tail: readonly string[] }
+	| {
+			readonly tail: readonly string[];
+			/** Why the Vitest config the tests need cannot be told. */
+			readonly note?: string;
+	  }
 	| { readonly why: string }
 	| {
 			readonly ambiguous: string;

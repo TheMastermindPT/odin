@@ -5,7 +5,7 @@
 
 import { appendFileSync, readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { answer, recordsIn } from "./helpers/accept-fixtures.mjs";
+import { recordsIn } from "./helpers/accept-fixtures.mjs";
 import {
 	approved,
 	commit,
@@ -267,12 +267,12 @@ describe("the record of odin accept", () => {
 			});
 			const waiver = ["--unproven", "no database here"];
 			const { data, next: way } = call(...waiver);
-			expect(data.question.header).toBe("No proof");
+			expect(data.question.header).toMatch(/^[0-9a-f]{8}\.q$/);
 			expect(way).toBe(
 				`none (the developer answers: ${data.question.question})`,
 			);
 			expect(recordsIn(w.dir)).toEqual([]);
-			answer(w.dir, data.question.question, "Accept without proof");
+			answerTo(w.dir, data.question, "1. Accept without proof");
 			expect(call("--check", ...waiver).data.question).toBeNull();
 			const done = call(...waiver).data;
 			expect(done.decision).toBe("recorded");
