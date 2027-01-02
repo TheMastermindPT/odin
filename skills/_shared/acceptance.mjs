@@ -47,6 +47,7 @@ import { inspectApproval, latestOf, sidecarTime } from "./approval-match.mjs";
 import { acceptQuestion } from "./bound-question.mjs";
 import { git } from "./commit-marks.mjs";
 import { parseFrontmatter } from "./frontmatter.mjs";
+import { isAskingOnce } from "./git-once.mjs";
 import { isNightSession } from "./night-own.mjs";
 import { contractSections } from "./test-contract.mjs";
 
@@ -238,11 +239,17 @@ const isShallow = (root) => {
 	return res.out.trim() === "true";
 };
 
+/** What to ask git about `tip`: inside askingOnce the id of the commit it names, so that two
+    names of one commit are one question; else, and when it names none, `tip` itself. */
+const askedOf = (root, tip) =>
+	isAskingOnce() && !COMMIT_ID.test(tip) ? (commitAt(root, tip) ?? tip) : tip;
+
 /** True when the commit `commit` is `tip` or an ancestor of it; false too when a whole
     repository does not have `commit` (amended away and pruned). Throws when a shallow one
     does not have it, since the history that would tell is cut, and when git fails. */
 export const isAncestor = (root, commit, tip) => {
-	const res = git(root, ["merge-base", "--is-ancestor", commit, tip]);
+	const asked = askedOf(root, tip);
+	const res = git(root, ["merge-base", "--is-ancestor", commit, asked]);
 	if (res.status === 0) return true;
 	if (res.status === 1) return false;
 	if (commitAt(root, commit) !== null)

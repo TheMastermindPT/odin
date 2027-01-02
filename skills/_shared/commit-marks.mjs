@@ -12,6 +12,7 @@
 // Importable: LABELS, isOfAnotherTool, git, commitsIn, commitsSince, reviewOf, evidenceOf.
 
 import { spawnSync } from "node:child_process";
+import { askOnce } from "./git-once.mjs";
 
 export const LABELS = Object.freeze([
 	"Contract:",
@@ -33,9 +34,11 @@ export const isOfAnotherTool = (value) => {
 	return missing.length > 1 || folder.length > 6;
 };
 
-/** git's `{ status, out, err }` in `cwd` (English messages); throws when git
-    could not run. */
-export function git(cwd, args) {
+/** git's `{ status, out, err }` in `cwd` (English messages), asked once inside askingOnce
+    (git-once.mjs); throws when git could not run. */
+export const git = (cwd, args) => askOnce(cwd, args, () => runGit(cwd, args));
+
+function runGit(cwd, args) {
 	const res = spawnSync("git", args, {
 		cwd,
 		encoding: "utf-8",

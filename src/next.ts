@@ -23,6 +23,7 @@
 // Importable: nextCommand, nextResult.
 
 import type { OpenAsk } from "../skills/_shared/asks.mjs";
+import { askingOnce } from "../skills/_shared/git-once.mjs";
 import { parseCall, requirePositionals } from "./args.ts";
 import {
 	brokenResult,
@@ -219,11 +220,18 @@ const handoffLine = (
 };
 
 /** `odin next ...args` in `cwd`, where an open question that `isPassed` holds for does
-    not come before the step (run-panels.ts). */
+    not come before the step (run-panels.ts). It only reads, so each question is asked of git
+    once; `odin run` calls it again after every step, and each call asks anew. */
 export const nextResult = (
 	args: readonly string[],
 	cwd: string,
 	isPassed: (ask: OpenAsk) => boolean = () => false,
+): CommandResult => askingOnce(() => resultOf(args, cwd, isPassed));
+
+const resultOf = (
+	args: readonly string[],
+	cwd: string,
+	isPassed: (ask: OpenAsk) => boolean,
 ): CommandResult => {
 	const call = parse(args);
 	try {

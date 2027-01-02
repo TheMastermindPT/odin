@@ -34,6 +34,7 @@
 // after `--resolve`), or `--all` with `--brief`, or `--resolve` with either, is a
 // broken call (exit 2).
 
+import { askingOnce } from "../skills/_shared/git-once.mjs";
 import { acceptedGaps } from "./accepted-gaps.ts";
 import { parseCall, requirePositionals } from "./args.ts";
 import { type Command, type CommandResult, UsageError } from "./contract.ts";
@@ -154,9 +155,9 @@ export const statusCommand: Command = {
 		if (mode === "resolve") {
 			// At most one positional: the optional `<slice>`.
 			if (positionals.length > 1) requirePositionals(positionals, 1, "a slice");
-			return resolve(cwd, positionals[0]);
+			return askingOnce(() => resolve(cwd, positionals[0]));
 		}
 		requirePositionals(positionals, 0, "nothing");
-		return BY_MODE[mode](cwd);
+		return askingOnce(() => BY_MODE[mode](cwd));
 	},
 };
