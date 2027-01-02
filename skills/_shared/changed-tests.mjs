@@ -7,12 +7,14 @@
 // A test is compared by its own text (repo-view.mjs locateIn: decorators and an `it.each`
 // table included) and by the skips, marks and tables of what encloses it (frameIn), at
 // the path its file had at the base: a test that only moved, in its file or with it, is
-// unchanged. A change elsewhere (a helper, a fixture) is not seen, so a
-// test proved by one is named by its title on a Test line.
+// unchanged. A table that names constants of its own file is compared with the text of
+// those (`rows`), followed through the names they use. A change elsewhere (a helper, a
+// fixture) is not seen, so a test proved by one is named by its title on a Test line.
 //
 // `unsure` is a test the text cannot be told for (its file cannot be scanned on a side, its
 // title stands outside a test call on both, a side holds the title more than once, its
-// table names a variable, or a loop or callback makes it): never read as unchanged. A file
+// table names something the file does not settle: an import, a variable set again, a
+// constant changed in place; or a loop or callback makes it): never read as unchanged. A file
 // git cannot read throws, naming the change set (degrade-distinguishes-broken).
 //
 // Importable: sinceBase.
@@ -51,7 +53,8 @@ const framed = (before, after) => {
 		return { state: "unsure", why: "the file holds its title more than once" };
 	if (before.around !== after.around) return CHANGED;
 	const why = before.unseen ?? after.unseen;
-	return why === undefined ? { state: "unchanged" } : { state: "unsure", why };
+	if (why !== undefined) return { state: "unsure", why };
+	return before.rows === after.rows ? { state: "unchanged" } : CHANGED;
 };
 
 /** True when the base's text `old` of `path` holds `title`, in a test or not. A template

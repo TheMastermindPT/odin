@@ -120,6 +120,43 @@ describe("A2: reprove-red --expect green", () => {
 		TIMEOUT,
 	);
 
+	it.each(["green", "red"])(
+		"--expect %s: a run whose report has no test of the file says so, and names --config (odin#134)",
+		(expect_) => {
+			const none =
+				"the runner collected no test in tests/a.test.mjs; if another config holds it, pass --config <file>";
+			const { repo, args } = jsWholeReport(junit(""));
+			const s = expecting(expect_, { repo, args: ["--test", JS_ID, ...args] });
+			const { status, env, data } = judged(s);
+			expect(status).toBe(1);
+			expect(env.verdict).toBe("changes-required");
+			expect(data.tests).toEqual([
+				expect.objectContaining({
+					id: JS_ID,
+					bucket: "not-found",
+					reason: none,
+				}),
+			]);
+			expect(env.diagnostics.join("\n")).toContain(none);
+			expect(env.summary).not.toContain("pin not found at base");
+			if (expect_ === "green")
+				expect(env.summary).toContain(`${JS_ID}: ${none}`);
+		},
+		TIMEOUT,
+	);
+
+	it(
+		"a whole run that collected no test and exits 1 is no-tests, never red (odin#134)",
+		() => {
+			const { repo, args } = jsWholeReport(junit(""));
+			const { env, data } = judged({ repo, args });
+			expect(data.outcome).toBe("no-tests");
+			expect(env.verdict).toBe("changes-required");
+			expect(env.diagnostics.join("\n")).toContain("collected no test in");
+		},
+		TIMEOUT,
+	);
+
 	it(
 		"a named test that cannot import at the base is changes-required, not a failing pin",
 		() => {

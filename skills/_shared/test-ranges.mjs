@@ -722,6 +722,7 @@ const pythonFrame = (source, nodeId) => {
 		copies: defs.length,
 		around,
 		unseen: isLiteral ? inBlock : IN_TABLE,
+		inBlock,
 	};
 };
 
@@ -783,7 +784,8 @@ const jsFrame = (source, title, path) => {
     tests hold that title (`copies`), the marks and tables `around` the first one (a
     `describe.each(…)` or `describe.skip` callee, a class's decorators, `pytestmark`), and
     `unseen`, why neither text shows all it runs over (a table held in a variable, a loop
-    or callback that makes it), undefined when they do. */
+    or callback that makes it), undefined when they do. A Python one also says whether a
+    block makes it (`inBlock`), for a table the facts can tell (framePython). */
 export const testFrame = (source, title, path) =>
 	isPython(path) ? pythonFrame(source, title) : jsFrame(source, title, path);
 

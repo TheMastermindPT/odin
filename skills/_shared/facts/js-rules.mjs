@@ -23,6 +23,9 @@
 //   guarded   a `test.skip(…)` or `test.fixme(…)` under an `if`, `switch`, `catch`,
 //             ternary or `&&` of its own function
 //   helper    one of those inside a function that has a name (it runs when that is called)
+//   constant  a `const` with one plain name at the top of the file, the name as CALLEE
+//   name      a name outside the bodies of tests, and what reads a value without one
+//             (`import("./rows")`), for the constants a table names (facts/js-rows.mjs)
 //   comment   a comment
 //   error     code the grammar could not read
 //   end       the marker comment facts/js.mjs appends, when it stands outside everything
@@ -159,7 +162,45 @@ const IN_TEST = {
 	],
 };
 
+/** `rule`, told without the nodes around the match: ast-grep prints the whole text of each
+    one an `inside` found, the file for every name in it. */
+const quiet = (rule) => ({ not: { not: rule } });
+const ON_TABLE = {
+	has: { field: "function", regex: String.raw`\.\s*(?:each|for)$` },
+};
+/** The body of a test, which runs after every table is read; never a function in one. */
+const TEST_BODY = {
+	...anyKind(["arrow_function", "function_expression"]),
+	inside: {
+		kind: "arguments",
+		inside: { kind: "call_expression", all: [IN_TEST, { not: ON_TABLE }] },
+	},
+};
+
 const RULES = {
+	constant: {
+		kind: "variable_declarator",
+		all: [
+			{ has: { field: "name", kind: "identifier", pattern: "$CALLEE" } },
+			quiet({
+				inside: {
+					kind: "lexical_declaration",
+					regex: String.raw`^const\b`,
+					inside: { kind: "program" },
+				},
+			}),
+		],
+	},
+	name: {
+		...anyKind([
+			"identifier",
+			"shorthand_property_identifier",
+			"this",
+			"import",
+			"meta_property",
+		]),
+		not: { inside: { ...TEST_BODY, stopBy: "end" } },
+	},
 	call: {
 		kind: "call_expression",
 		all: [
@@ -172,10 +213,7 @@ const RULES = {
 	maker: farCall([{ has: MAKER }]),
 	table: {
 		...anyKind(["arguments", "template_string"]),
-		inside: {
-			kind: "call_expression",
-			has: { field: "function", regex: String.raw`\.\s*(?:each|for)$` },
-		},
+		inside: { kind: "call_expression", ...ON_TABLE },
 	},
 	hole: {
 		kind: "template_substitution",
