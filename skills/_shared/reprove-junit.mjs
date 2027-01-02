@@ -7,12 +7,13 @@
 // No judgment of failure reasons: that is import-red.mjs's and js-import-red.mjs's.
 //
 // It also tells a run whose report holds no test of a file it was given (uncollectedIn,
-// isEmptyRun).
+// isEmptyRun), and one whose app never started (unprovable).
 //
 // Importable: parseJunit, fromRunRoot, pytestFaultReason, bucketOf, recordsOf,
-// tablePlaceOf, fileUnshown, reportPaths, uncollectedIn, isEmptyRun.
+// tablePlaceOf, fileUnshown, reportPaths, uncollectedIn, isEmptyRun, unprovable.
 
 import { relative, resolve } from "node:path";
+import { BUILD_FIRST } from "./electron-launch.mjs";
 import { firstLine } from "./playwright-report.mjs";
 import { extOf } from "./source-vocab.mjs";
 import { titlePattern } from "./title-pattern.mjs";
@@ -300,6 +301,21 @@ export const uncollectedIn = (run, { records, broken, stopped }) => {
     found no test exits 1 (Vitest), yet nothing ran, so nothing is red. */
 export const isEmptyRun = ({ python, named }, { records }) =>
 	!python && named.length === 0 && records?.length === 0;
+
+/** Why a run proves nothing here, or undefined: one of its named tests, or any test of a
+    run that names none, failed because its app never started (playwright-report.mjs
+    `unlaunched`), so it says nothing of the code: a set-up failure, never a red. */
+export const unprovable = ({ records = [] }, named) => {
+	const own =
+		named.length > 0
+			? named.flatMap((test) => recordsOf(records, test))
+			: records;
+	const test = own.find(({ unlaunched }) => unlaunched);
+	return (
+		test &&
+		`cannot be proved here: the app of ${test.classname} :: ${test.name} did not start (${test.failure ?? "no message"}), so none of its code was tested; ${BUILD_FIRST}`
+	);
+};
 
 /** Why the records do not show that every test of a file passes, or undefined: `paths` are
     the ways a report may write the file (from the run folder, from the top folder,

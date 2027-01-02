@@ -131,6 +131,12 @@
 // the reason of its `not-found` tests, and a call that names no test and whose report is
 // empty reads `result: no-tests`, whatever the exit code.
 //
+// A named test (any test, in a call that names none) whose app or browser never started is a
+// set-up failure, never a red (odin#131): `result: broken: cannot be proved here: ...`. A
+// Playwright run whose Electron app file git ignores and the copy lacks is a broken call with
+// that reason before anything is launched (electron-launch.mjs); one that does launch says
+// first, on stderr, that its windows open.
+//
 // A red that rests only on tests the slice left unchanged (reprove-unchanged.mjs) keeps its
 // run line, with a `diagnostic: unchanged since the base, ...` line naming them, and the
 // result's `unchangedRed` lists them: `odin reprove-red` then reads it as uncertain, unless
@@ -179,6 +185,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { beforeLaunch } from "./electron-launch.mjs";
 import { testFacts } from "./facts/test-facts.mjs";
 import {
 	checkoutFolders,
@@ -221,6 +228,7 @@ import {
 	parseJunit,
 	reportPaths,
 	uncollectedIn,
+	unprovable,
 } from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import {
@@ -959,13 +967,14 @@ const reportBroken = (report, named) => {
 };
 
 /** The run line when the guard gave none: a report that says the run is broken
-    (reportBroken), a whole run (no named
+    (reportBroken), a test whose app never started (unprovable), a whole run (no named
     test) with a load that is not the slice's import red (`failed-to-load`, odin#1: only
     outside a Python run, an import red beside it never saving it), an import red
     (`loads.red`, Python's or JS's), one whose report holds no test (isEmptyRun), else the
     exit code's. */
 const reportRunLine = (run, report, loads) => {
-	const broken = reportBroken(report, run.named);
+	const broken =
+		reportBroken(report, run.named) ?? unprovable(report, run.named);
 	if (broken) return `${BROKEN_RUN}${broken}`;
 	if (loads.notRed && run.named.length === 0) return "result: failed-to-load";
 	if (loads.red) return "result: red (import)";
@@ -1097,7 +1106,7 @@ const placesOf = (top, cwd, python) =>
     `diagnostics`: its unfinished child records, see importJudgement). The
     scratch copy and the guard folder are removed whatever happens, the guard folder even
     when the scratch removal throws. */
-const rerun = ({ top, place, build, links, python, run }) => {
+const rerun = ({ top, place, build, links, python, selected, run }) => {
 	const checkouts = python ? checkoutFolders(top) : [];
 	const keep = links.map(({ target }) => target);
 	const guard = python ? createGuard(checkouts, keep) : undefined;
@@ -1117,6 +1126,8 @@ const rerun = ({ top, place, build, links, python, run }) => {
 					)
 				: callerEnv,
 		);
+		if (!python)
+			beforeLaunch({ top, scratch, runDir, tests: selected, words: run.args });
 		const code = guardedRun(links, () => runCommand(run, runDir, env));
 		const judged = guard
 			? importJudgement({
@@ -1470,6 +1481,7 @@ const launch = (call, prepared, { tag, build }) => {
 		build,
 		links,
 		python,
+		selected,
 		run: { args: runner, env, log, timeout: call.timeout },
 	});
 	return {

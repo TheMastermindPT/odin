@@ -249,6 +249,11 @@ The clean copy holds only what git holds, so a test that needs an ignored file, 
 build or a service fails or is skipped there: make it in the command (**Re-proof Links
 And Follow-Up Runs** shows the form), or run it where it can pass. Where that is not
 possible, only the developer accepts without it (`odin accept --unproven`).
+A Playwright test whose app or browser never started is never red: the run is `broken`
+with `cannot be proved here: ...`. An Electron test says that before any launch when git
+ignores the app file it starts and the copy has none. Its windows open on the desktop of
+whoever runs it: preflight and the command say so first, so ask before you run it while
+the developer works.
 
 A row added to a test table (pytest's parametrize, `it.each`, `test.each`, a title made
 in a loop) is proven by the run of the whole test, never by a run of the row alone. The
