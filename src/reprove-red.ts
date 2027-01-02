@@ -25,8 +25,10 @@
 //     green half then asks every case to pass on the commit. A mixed test has its
 //     `red_cases` in `data.tests`, one whose red does not count `mixed_why` too, with its
 //     green half for the developer to judge; a diagnostic says either;
-//   - a `red (import)` run that left named tests `unavailable` (pytest stopped collecting,
-//     or Playwright stopped on a spec's import red before any test): first each other
+//   - a Python call that names more than one test -> broken, exit 2, with the calls to make
+//     instead: nothing runs and nothing is recorded (reprove-args.mjs refuseSeveral);
+//   - a `red (import)` run that left named tests `unavailable` (Playwright stopped on a
+//     spec's import red before any test, or pytest on a file the command names): first each other
 //     file's unavailable tests run on their own (reprove-follow-up.ts, odin#69; not for
 //     a refactor pin), each test then judged by the bucket its own run gave it, the
 //     runs in `data.follow_ups` and one `diagnostic:` line each, a broken one making
@@ -87,6 +89,7 @@ import {
 } from "../skills/_shared/reprove-red.mjs";
 import { shellLine } from "../skills/_shared/shell-word.mjs";
 import { contractSections } from "../skills/_shared/test-contract.mjs";
+import { type BrowserLimit, browserLimit } from "./browser-workers.ts";
 import { fillContext } from "./call-context.ts";
 import {
 	type Command,
@@ -381,18 +384,28 @@ const unprovenOf = (
 	];
 };
 
-/** The helper's call, one its parser rejects thrown as a UsageError; `proof` tells the
-    slice whose contract may name test support. */
+/** The helper's call, one it rejects thrown as a UsageError; `proof` tells the slice whose
+    contract may name test support, `typed` are the words the caller gave, `browserLimit`
+    the workers for Playwright. */
 const openOf = (
 	args: readonly string[],
-	{ cwd, proof }: { readonly cwd: string; readonly proof: ProofPlace },
+	{
+		proof,
+		...at
+	}: {
+		cwd: string;
+		proof: ProofPlace;
+		typed: readonly string[];
+		browserLimit: BrowserLimit | null;
+	},
 ) => {
 	const contractSupport = (commit: string) =>
-		namedSupport({ cwd, proof, commit });
+		namedSupport({ cwd: at.cwd, proof, commit });
 	try {
-		return openReprove({ args, cwd, contractSupport });
+		return openReprove({ args, ...at, contractSupport });
 	} catch (error) {
-		if (error instanceof ReproveUsageError) throw new UsageError(error.message);
+		if (error instanceof ReproveUsageError)
+			throw new UsageError(error.message, { detail: error.detail });
 		throw error;
 	}
 };
@@ -503,7 +516,13 @@ export const reproveRedCommand: Command = {
 		const place = named ?? placeFileOf(sliceFile);
 		const recorded = placeOf(args, place);
 		const result = recordRun({ cwd, place: recorded, usage: USAGE }, () => {
-			const at = { cwd, proof: recorded.proof };
+			const at = {
+				cwd,
+				proof: recorded.proof,
+				typed: all,
+				// Read once, so that every run of the call gets the same number.
+				browserLimit: browserLimit(),
+			};
 			const { red, green } = openOf(args, at);
 			const run = red();
 			const plan = followUpsOf(run, (words) => openOf(words, at).red());

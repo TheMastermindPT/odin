@@ -13,6 +13,7 @@
 
 import { relative } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { shellWords } from "../skills/_shared/shell-word.mjs";
 import {
 	pythonToolchain,
 	sharedPytestVenv,
@@ -107,11 +108,11 @@ const reproveCase = ({ slice, test }) => {
 	return runs[0];
 };
 
-// The run the two-sided judgement once read as a whole: pytest stops at the import red of
-// one file, so the other file's tests run on their own, and each still gets its own word.
-describe("fixture zoo: one call with an import red and tests pytest never reached", () => {
+// A Python call names one test: together these three are refused, and the calls it prints
+// instead give each its own word.
+describe("fixture zoo: an import red beside tests of another file", () => {
 	it(
-		"the import red, a failed assertion and a test that passed on the base are each judged alone",
+		"the import red, a failed assertion and a test that passed on the base are each judged by the call printed for it",
 		(ctx) => {
 			if (TOOLCHAIN.unavailable) ctx.skip(TOOLCHAIN.unavailable);
 			const OLD = "tests/test_old.py";
@@ -131,7 +132,7 @@ describe("fixture zoo: one call with an import red and tests pytest never reache
 				`${OLD}::test_rate`,
 				`${OLD}::test_name`,
 			];
-			const res = odinIn(repo.dir, [
+			const refused = odinIn(repo.dir, [
 				"reprove-red",
 				"--commit",
 				candidate,
@@ -145,10 +146,18 @@ describe("fixture zoo: one call with an import red and tests pytest never reache
 				"--junitxml={report}",
 				"{tests}",
 			]);
-			const { data } = res.envelope();
+			expect(refused.status).toBe(2);
+			const lines = refused
+				.envelope()
+				.diagnostics.filter((line) => line.startsWith("odin reprove-red "));
 			expect(
-				data?.tests.map((t) => [t.id, t.bucket, t.green, t.green_why]),
-				res.stdout,
+				lines.flatMap((line) => {
+					const res = odinIn(repo.dir, shellWords(line).slice(1));
+					return res
+						.envelope()
+						.data.tests.map((t) => [t.id, t.bucket, t.green, t.green_why]);
+				}),
+				refused.stdout,
 			).toEqual([
 				[ids[0], "failed-import", "green", null],
 				[ids[1], "failed", "green", null],

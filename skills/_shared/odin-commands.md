@@ -260,6 +260,10 @@ with `cannot be proved here: ...`. An Electron test says that before any launch 
 ignores the app file it starts and the copy has none. Its windows open on the desktop of
 whoever runs it: preflight and the command say so first, so ask before you run it while
 the developer works.
+When neither the command (`--workers`, `-j`) nor the Playwright config says how many
+browsers run at once, and little memory is free, `odin reprove-red` starts fewer than
+Playwright would and says `ran with <n> browser workers: ...`. The tests and what they prove
+are the same. To choose yourself, set `workers` in the config.
 
 A row added to a test table (pytest's parametrize, `it.each`, `test.each`, a title made
 in a loop) is proven by the run of the whole test, never by a run of the row alone. The
@@ -295,7 +299,10 @@ names the tests that are not proven (at most five): judge each test by `data.tes
 others keep their proof.
 Tests with another base, runner, run folder or option are in lines of their own, and so
 is each file and each pytest test. Never join those by hand: a pytest test beside others
-can pass only by what another one left behind, in either order.
+can pass only by what another one left behind, in either order. So a Python call that names
+more than one test, two cases of one table included, is broken: nothing runs, nothing is
+recorded, and the call to make for each test is printed. To prove a whole table, name its
+function once.
 An option (`--support`, `--env`, `--timeout`) goes on the whole line, and first, before
 `--commit`: behind `--` it goes to the test runner. A build goes into the command, which
 is what follows `--`. When the file does not load because it imports a new helper, every test of it needs that

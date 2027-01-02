@@ -402,19 +402,16 @@ describe("--repeat: pytest stopping collection in one run only", () => {
 		() => {
 			const s = seqCall({
 				slice: PY_SLICE,
-				names: [PY_X, PY_Y],
-				steps: [PY_STOPPED, pyRed(PY_X, PY_Y), pyRed(PY_Y), pyRed(PY_Y)],
+				names: [PY_Y],
+				steps: [PY_STOPPED, pyRed(PY_Y), pyRed(PY_Y), pyRed(PY_Y)],
 				repeat: 2,
 			});
 			const { status, env, data } = judged(s);
 			expect(env.verdict, env.summary).toBe("acceptable");
 			expect(status).toBe(0);
 			expect(data.outcome).toBe("red (import)");
-			expect(bucketsOf(data.tests)).toEqual([
-				[PY_X, "failed"],
-				[PY_Y, "failed"],
-			]);
-			expect(data.tests[1]).toMatchObject({ runs: ["failed", "failed"] });
+			expect(bucketsOf(data.tests)).toEqual([[PY_Y, "failed"]]);
+			expect(data.tests[0]).toMatchObject({ runs: ["failed", "failed"] });
 			expect(data.rerun).toEqual([]);
 			expect(data.follow_ups).toEqual([
 				expect.objectContaining({ tests: [PY_Y], outcome: "red" }),

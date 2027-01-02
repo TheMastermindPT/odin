@@ -9,7 +9,8 @@ decided nothing. Both are now part of every red proof.
 
 pytest stops at the first file it cannot import, and Playwright at the first spec it cannot
 load. In a call with such a file, the tests of the other files never run. Odin then proves
-those files in runs of their own and takes each test's result from there. The second opinion
+those files in runs of their own and takes each test's result from there. (Today only
+Playwright needs it, since a pytest call names one test.) The second opinion
 was taken from the first run only, where those tests were missing: `unknown`, with no reason.
 The answer of their own runs was thrown away. Vitest runs every file, so it was never hit.
 
@@ -127,8 +128,13 @@ would have saved less than half, even if putting the copy back cost nothing. The
 made faster instead: git writes its files with 4 processes, about half a second for each
 copy instead of one. Ten calls took 93 s instead of 105 s on a busy computer.
 
-A call written by hand that names several pytest tests runs them together, in the order
-given. There one can pass by what another left behind, so give each a call of its own.
+A call written by hand that names several pytest tests is refused: exit 2, nothing runs,
+nothing is recorded, and the call for each test is printed. It used to run them together, in
+the order given. Tried with the real pytest: test B, which passes only after test A, was
+`acceptable` beside it and `changes-required` alone. Two cases of one table named on their own
+(`test_x[1]`, `test_x[2]`) are refused too. The second can lean on the first in the same way,
+Odin prints one call for each of them as well, and a call that names `test_x` once runs the
+whole table. Proofs recorded from such calls before this stay as they are.
 
 ## Cost
 

@@ -7,7 +7,7 @@
 // vitest, so no runner needs to be installed.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { realPath } from "../skills/_shared/real-path.mjs";
@@ -31,15 +31,19 @@ import {
 	jsReportMissing,
 	jsWhole,
 	noTests,
+	PW_X,
+	PW_Y,
 	PY_X,
 	PY_Y,
-	PY_Y_CASE,
-	pyApart,
+	pwApart,
+	pwCase,
 	pyConftestRed,
 	pyImportRed,
 	pyInternalError,
+	pySeveral,
 	pyUncertain,
 	pyUncertainSupport,
+	stoppedReport,
 	unknownOption,
 	unknownRevision,
 } from "./fixtures/reprove-red-scenarios.mjs";
@@ -97,18 +101,18 @@ describe("odin reprove-red verdicts", () => {
 	);
 
 	it.each([
-		["an import red", pyImportRed, [PY_X]],
-		["a conftest import red", pyConftestRed, [PY_X, PY_Y]],
+		["an import red", pyImportRed],
+		["a conftest import red", pyConftestRed],
 	])(
-		"%s with every named test failed-import: acceptable, exit 0",
-		(_name, scenario, ids) => {
+		"%s with its named test failed-import: acceptable, exit 0",
+		(_name, scenario) => {
 			const { status, env, data } = judged(scenario());
 			expect(status).toBe(0);
 			expect(env.verdict).toBe("acceptable");
 			expect(data.outcome).toBe("red (import)");
-			expect(data.tests.map((t) => [t.id, t.bucket])).toEqual(
-				ids.map((id) => [id, "failed-import"]),
-			);
+			expect(data.tests.map((t) => [t.id, t.bucket])).toEqual([
+				[PY_X, "failed-import"],
+			]);
 			expect(data.tests[0].reason).toMatch(/No module named 'tools'/);
 		},
 		TEST_TIMEOUT,
@@ -180,14 +184,13 @@ describe("odin reprove-red verdicts", () => {
 	);
 
 	it(
-		"an import red that left a named test unavailable: uncertain, exit 0, a ready call per unavailable test",
+		"an import red that left the named test unavailable: uncertain, exit 0, a ready call for it",
 		() => {
 			const s = pyUncertain();
 			const { status, env, data } = judged(s);
 			expect(status).toBe(0);
 			expect(env).toMatchObject({ status: "ok", verdict: "uncertain" });
 			expect(data.tests.map((t) => [t.id, t.bucket])).toEqual([
-				[PY_X, "failed-import"],
 				[PY_Y, "unavailable"],
 			]);
 			expect(data.rerun).toHaveLength(1);
@@ -199,7 +202,7 @@ describe("odin reprove-red verdicts", () => {
 			expect(words.slice(words.indexOf("--"))).toEqual(
 				s.args.slice(s.args.indexOf("--")),
 			);
-			// The listed call runs as given and names only the unavailable test.
+			// The listed call runs as given.
 			const again = odin({ repo: s.repo, args: words });
 			expect(again.env.status).toBe("ok");
 			expect(again.data.tests.map((t) => t.id)).toEqual([PY_Y]);
@@ -208,27 +211,27 @@ describe("odin reprove-red verdicts", () => {
 	);
 });
 
-describe("odin reprove-red: a file pytest never reached runs on its own (odin#69)", () => {
-	const FAILED = '<failure message="assert False">trace</failure>';
+describe("odin reprove-red: a spec Playwright never reached runs on its own (odin#69)", () => {
+	const FAILED = '<failure message="expected 1">trace</failure>';
 
 	it(
 		"the other file's test is judged in its own run: red, acceptable, nothing left to rerun",
 		() => {
-			const { status, env, data } = judged(pyApart(1, PY_Y_CASE(FAILED)));
+			const { status, env, data } = judged(pwApart(1, pwCase(FAILED)));
 			expect(status).toBe(0);
 			expect(env.verdict).toBe("acceptable");
 			expect(data.outcome).toBe("red (import)");
 			expect(data.tests.map((t) => [t.id, t.bucket])).toEqual([
-				[PY_X, "failed-import"],
-				[PY_Y, "failed"],
+				[PW_X, "failed-import"],
+				[PW_Y, "failed"],
 			]);
 			expect(data.rerun).toEqual([]);
 			expect(data.follow_ups).toEqual([
-				expect.objectContaining({ tests: [PY_Y], outcome: "red", exit: 1 }),
+				expect.objectContaining({ tests: [PW_Y], outcome: "red", exit: 1 }),
 			]);
 			expect(env.diagnostics).toContainEqual(
 				expect.stringMatching(
-					/the runner stopped before tests\/test_y\.py; re-proved it in its own run: red/,
+					/the runner stopped before e2e\/y\.spec\.ts; re-proved it in its own run: red/,
 				),
 			);
 		},
@@ -238,7 +241,7 @@ describe("odin reprove-red: a file pytest never reached runs on its own (odin#69
 	it(
 		"a test that passes in its own run is not red: changes-required",
 		() => {
-			const { status, env, data } = judged(pyApart(0, PY_Y_CASE()));
+			const { status, env, data } = judged(pwApart(0, pwCase()));
 			expect(status).toBe(1);
 			expect(env.verdict).toBe("changes-required");
 			expect(data.tests.map((t) => t.bucket)).toEqual([
@@ -252,10 +255,10 @@ describe("odin reprove-red: a file pytest never reached runs on its own (odin#69
 	it(
 		"a follow-up run with no readable report is broken, never uncertain",
 		() => {
-			const { status, env } = judged(pyApart(1, undefined));
+			const { status, env } = judged(pwApart(1, undefined));
 			expect(status).toBe(2);
 			expect(env.verdict).toBe("broken");
-			expect(env.summary).toMatch(/tests\/test_y\.py.*no readable report/);
+			expect(env.summary).toMatch(/e2e\/y\.spec\.ts.*report missing/);
 		},
 		TEST_TIMEOUT,
 	);
@@ -263,10 +266,13 @@ describe("odin reprove-red: a file pytest never reached runs on its own (odin#69
 	it(
 		"a broken run of the other file is broken, never red",
 		() => {
-			const { status, env } = judged(pyApart(3, ""));
+			const report = stoppedReport({ message: "Error: no web server" });
+			const { status, env } = judged(pwApart(1, report));
 			expect(status).toBe(2);
 			expect(env.verdict).toBe("broken");
-			expect(env.summary).toMatch(/tests\/test_y\.py.*exit 3/);
+			expect(env.summary).toMatch(
+				/e2e\/y\.spec\.ts.*playwright ran no test: Error: no web server/,
+			);
 		},
 		TEST_TIMEOUT,
 	);
@@ -285,6 +291,74 @@ describe("odin reprove-red --support in a ready call", () => {
 			expect(words[at + 1]).toBe("tests/helpers.py");
 			const again = odin({ repo: s.repo, args: words });
 			expect(again.data.support_overlaid).toEqual(["tests/helpers.py"]);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("odin reprove-red: a Python call proves one test", () => {
+	/** The calls a refused call prints, each as its words after `odin reprove-red`. */
+	const printed = ({ diagnostics }) =>
+		diagnostics
+			.filter((line) => line.startsWith("odin reprove-red "))
+			.map((line) => shellWords(line).slice(2));
+	/** `args` with the named tests `ids` only, after the other options. */
+	const naming = (args, ids) => {
+		const end = args.indexOf("--");
+		const own = args
+			.slice(0, end)
+			.filter((_, i) => args[i - (i % 2)] !== "--test");
+		return [...own, ...ids.flatMap((id) => ["--test", id]), ...args.slice(end)];
+	};
+
+	it.each([
+		["two tests", [PY_X, PY_Y], []],
+		["two cases of one test", [`${PY_X}[1]`, `${PY_X}[a b]`], []],
+		["a pin's tests", [PY_X, PY_Y], ["--expect", "green", "--repeat", "2"]],
+	])(
+		"%s: broken, nothing run or recorded, and the call of each test is printed",
+		(_name, ids, options) => {
+			const s = pySeveral(ids);
+			const args = [...options, ...s.args];
+			const { status, env } = judged({ repo: s.repo, args });
+			expect(status).toBe(2);
+			expect(env).toMatchObject({ verdict: "broken", data: null });
+			expect(env.summary).toMatch(/can pass only by what another left behind/);
+			expect(printed(env)).toEqual(ids.map((id) => naming(args, [id])));
+			expect(existsSync(join(s.repo, ".git", "odin"))).toBe(false);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"the printed call runs as pasted",
+		() => {
+			const s = pySeveral();
+			const [first] = printed(odin(s).env);
+			const { env } = odin({ repo: s.repo, args: first });
+			expect(env.data.tests.map((t) => t.id)).toEqual([PY_X]);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"many tests: five calls, then how many more",
+		() => {
+			const ids = Array.from({ length: 8 }, (_, n) => `${PY_X}_${n}`);
+			const { env } = judged(pySeveral(ids));
+			expect(printed(env)).toHaveLength(5);
+			expect(env.diagnostics.at(-1)).toBe(
+				"and 3 more: the same call for each other test",
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it(
+		"one test named twice is one test",
+		() => {
+			const { env } = judged(pySeveral([PY_X, PY_X.replace("/", "\\")]));
+			expect(env.status).toBe("ok");
 		},
 		TEST_TIMEOUT,
 	);

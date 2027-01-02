@@ -4,7 +4,7 @@
 // and nothing built it there. No code is run, and what cannot be told says nothing: the
 // failed launch is then read out of the report (playwright-report.mjs).
 //
-// Importable: electronFile, opensWindows, beforeLaunch, BUILD_FIRST.
+// Importable: electronFile, filesFrom, isPlaywright, opensWindows, beforeLaunch, BUILD_FIRST.
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
@@ -33,17 +33,24 @@ const importedFile = (from, spec) => {
 		.find((path) => statOf(path)?.isFile());
 };
 
-/** The file that launches Electron for the test at `path` of the folder `root`: its own or
-    one it imports by a relative path, in turn; from `root`, or undefined. */
-export const electronFile = (root, path) => {
-	const files = new Set([join(root, path)]);
+/** The file `first` and those it imports by a relative path, in turn, each as
+    `{ file, source }`. */
+export function* filesFrom(first) {
+	const files = new Set([first]);
 	for (const file of files) {
 		const source = textOf(file);
-		if (/\b_electron\b/.test(codeOf(source)))
-			return slashed(relative(root, file));
+		yield { file, source };
 		for (const [, , spec] of withoutComments(source).matchAll(LOCAL_IMPORT))
 			files.add(importedFile(file, spec) ?? file);
 	}
+}
+
+/** The file that launches Electron for the test at `path` of the folder `root`: its own or
+    one it imports (filesFrom); from `root`, or undefined. */
+export const electronFile = (root, path) => {
+	for (const { file, source } of filesFrom(join(root, path)))
+		if (/\b_electron\b/.test(codeOf(source)))
+			return slashed(relative(root, file));
 	return undefined;
 };
 
@@ -92,6 +99,7 @@ const mainOf = (folder) =>
 
 /** Playwright started as it is, with no build in front (`sh -c '<build> && …'`). */
 const IS_PLAYWRIGHT = /(?:^|\/)@?playwright(?:\/test)?(?:\/cli\.js|\.cmd)?$/;
+export const isPlaywright = (word) => IS_PLAYWRIGHT.test(slashed(word));
 /** Code that may make the app itself: a config's set-up, or a program the test starts. */
 const MAY_BUILD =
 	/\b(?:globalSetup|webServer|dependencies|(?:exec|spawn|fork)\w*)\b/;
@@ -103,7 +111,7 @@ const unbuiltApp = ({ top, scratch, runDir, words }, test, launcher) => {
 	const file = join(scratch, launcher);
 	const configs = configsIn(runDir, "").map((name) => join(runDir, name));
 	const sources = [join(scratch, test), file, ...configs].map(textOf);
-	const isPlain = words.slice(0, 2).some((w) => IS_PLAYWRIGHT.test(slashed(w)));
+	const isPlain = words.slice(0, 2).some(isPlaywright);
 	if (!isPlain || sources.some((s) => MAY_BUILD.test(codeOf(s))))
 		return undefined;
 	const isIgnored = (app) =>

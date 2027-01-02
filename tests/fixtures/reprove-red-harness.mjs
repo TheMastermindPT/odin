@@ -111,8 +111,8 @@ export const headerBody = (lines) => {
 // on its PYTHONPATH: `--records <json>` (`[{ name, text }]`, `{cwd}` and `{guard}`
 // filled in), else one clean record, and claims the root role for pid 10 in the guard
 // folder's `root` file (left out with `--no-claim`). `--copy <src>` copies a report to the
-// `--junitxml=` path (`--fill-copy <src>` copies it with `{cwd}` and `{guard}` filled
-// in), `--print <file>` writes a file to stdout (the log), `--linger <s>` leaves a detached child working in the run folder
+// `--junitxml=` path (`--fill-copy <src>` copies it with `{cwd}`, `{cwd/}` (the same with
+// forward slashes, for JSON) and `{guard}` filled in), `--print <file>` writes a file to stdout (the log), `--linger <s>` leaves a detached child working in the run folder
 // for that long, `--sleep <s>` waits, `--code <n>` is the exit code. Where the folder it
 // runs in holds `slice-green.xml`, that is its report and it exits 0.
 export const RECORDER = `import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -124,7 +124,7 @@ const opt = (name) => {
 };
 const guard = (process.env.PYTHONPATH ?? "").split(delimiter)[0];
 const records = guard ? join(guard, "records") : "";
-const fill = (text) => text.replaceAll("{cwd}", process.cwd()).replaceAll("{guard}", guard);
+const fill = (text) => text.replaceAll("{cwd}", process.cwd()).replaceAll("{cwd/}", process.cwd().replaceAll("\\\\", "/")).replaceAll("{guard}", guard);
 const report = args.find((arg) => arg.startsWith("--junitxml="))?.slice(11);
 // --apart <name> <report> <code>: a run whose words never hold <name> (a run of other
 // test files only) copies <report> and exits <code>, as a real runner would.
@@ -135,7 +135,7 @@ const copy = apart ? args[at + 2] : opt("--copy");
 const green = existsSync("slice-green.xml");
 if (green && report) copyFileSync("slice-green.xml", report);
 else if (copy && report && existsSync(copy)) copyFileSync(copy, report);
-if (!green && opt("--fill-copy") && report)writeFileSync(report, fill(readFileSync(opt("--fill-copy"), "utf-8")));
+if (!green && !apart && opt("--fill-copy") && report)writeFileSync(report, fill(readFileSync(opt("--fill-copy"), "utf-8")));
 if (opt("--print")) process.stdout.write(readFileSync(opt("--print"), "utf-8"));
 const walk = (dir) =>
 	readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {

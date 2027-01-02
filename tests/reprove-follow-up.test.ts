@@ -18,7 +18,7 @@ const CALL = {
 	supports: [],
 	env: [],
 	timeout: 600,
-	command: ["python", "-m", "pytest", "--junitxml={report}", "{tests}"],
+	command: ["npx", "playwright", "test", "--reporter=json", "{tests}"],
 };
 
 /** A result whose named tests are `tests` (`[id, bucket]`), with `diagnostics`. */
@@ -45,13 +45,13 @@ const resultOf = (
 		log: "log",
 	}) as unknown as ReproveResult;
 
-const fileId = (n: number) => `tests/test_${n}.py::test_b${n}`;
+const fileId = (n: number) => `e2e/${n}.spec.ts::b${n}`;
 
 describe("follow-up runs (odin#69)", () => {
 	it("runs at most the cap of files, and names the rest, which keep their rerun calls", () => {
 		const files = FOLLOW_UP_CAP + 2;
 		const first = resultOf("red (import)", [
-			["tests/test_new.py::test_a", "failed-import"],
+			["e2e/new.spec.ts::a", "failed-import"],
 			...Array.from(
 				{ length: files },
 				(_, i) => [fileId(i), "unavailable"] as const,
@@ -65,29 +65,29 @@ describe("follow-up runs (odin#69)", () => {
 		});
 		expect(runs).toHaveLength(FOLLOW_UP_CAP);
 		expect(plan.skipped).toEqual([
-			`tests/test_${FOLLOW_UP_CAP}.py`,
-			`tests/test_${FOLLOW_UP_CAP + 1}.py`,
+			`e2e/${FOLLOW_UP_CAP}.spec.ts`,
+			`e2e/${FOLLOW_UP_CAP + 1}.spec.ts`,
 		]);
 		expect(followUpLines(plan).at(-1)).toBe(
-			`follow-up runs capped at ${FOLLOW_UP_CAP} files; these keep their data.rerun calls: tests/test_${FOLLOW_UP_CAP}.py, tests/test_${FOLLOW_UP_CAP + 1}.py`,
+			`follow-up runs capped at ${FOLLOW_UP_CAP} files; these keep their data.rerun calls: e2e/${FOLLOW_UP_CAP}.spec.ts, e2e/${FOLLOW_UP_CAP + 1}.spec.ts`,
 		);
 	});
 
 	it("carries each follow-up run's own diagnostics, under its file", () => {
 		const first = resultOf("red (import)", [
-			["tests/test_new.py::test_a", "failed-import"],
+			["e2e/new.spec.ts::a", "failed-import"],
 			[fileId(1), "unavailable"],
 		]);
 		const plan = followUpsOf(first, () =>
 			resultOf(
 				"red",
 				[[fileId(1), "failed"]],
-				["diagnostic: not overlaid: tests/helpers.py"],
+				["diagnostic: not overlaid: e2e/helpers.ts"],
 			),
 		);
 		expect(followUpLines(plan)).toEqual([
-			"the runner stopped before tests/test_1.py; re-proved it in its own run: red",
-			"tests/test_1.py: not overlaid: tests/helpers.py",
+			"the runner stopped before e2e/1.spec.ts; re-proved it in its own run: red",
+			"e2e/1.spec.ts: not overlaid: e2e/helpers.ts",
 		]);
 	});
 

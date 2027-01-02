@@ -12,10 +12,12 @@ import { envelopeSchema } from "../src/contract.ts";
 import { reproveRedCommand } from "../src/reprove-red.ts";
 import { cleanup, TEST_TIMEOUT } from "./fixtures/reprove-red-harness.mjs";
 import {
+	PW_X,
+	PW_Y,
 	PY_X,
 	PY_Y,
-	PY_Y_CASE,
-	pyApart,
+	pwApart,
+	pwCase,
 	pyWhole,
 } from "./fixtures/reprove-red-scenarios.mjs";
 import { accept, aTest, on, owedOf } from "./helpers/accept-fixtures.mjs";
@@ -437,15 +439,15 @@ describe("a mixed run: an import failure beside tests the runner never reached",
 	])(
 		"the test of the other file is judged by its own runs: $bucket",
 		({ code, body, bucket, green, why }) => {
-			const { repo, args } = pyApart(code, PY_Y_CASE(body));
+			const { repo, args } = pwApart(code, pwCase(body));
 			const { envelope } = odin(repo, ["reprove-red", ...args]);
 			expect(envelope.data.tests).toEqual([
 				expect.objectContaining({
-					id: PY_X,
+					id: PW_X,
 					bucket: "failed-import",
 					green: "green",
 				}),
-				expect.objectContaining({ id: PY_Y, bucket, green, green_why: why }),
+				expect.objectContaining({ id: PW_Y, bucket, green, green_why: why }),
 			]);
 			const [line] = records(repo);
 			expect(line.tests.map((t) => t.two_sided)).toEqual([

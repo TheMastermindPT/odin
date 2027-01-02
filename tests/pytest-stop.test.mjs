@@ -272,12 +272,6 @@ const CASES = [
 		],
 	},
 	{
-		what: "one lost test among two: the one that is lost",
-		commits: slice({ [A]: NEW }),
-		args: last(`${A}::test_new`, "--test", `${A}::test_gone`),
-		says: () => [`no "def test_gone" found in ${A}`],
-	},
-	{
 		what: "a commit from before the test, with --expect green too",
 		commits: [BASE, CODE, { [A]: NEW }],
 		args: (ids) => [

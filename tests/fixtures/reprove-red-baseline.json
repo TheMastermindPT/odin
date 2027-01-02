@@ -162,13 +162,13 @@
 		}
 	},
 	"pyUncertain": {
-		"text": "reprove-red: <commit>\nbase: <base>\ntest: tests/test_x.py\ntest: tests/test_y.py\nexit: 2\nlog: <tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.log\nreport: <tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.report\ntest-result: failed-import tests/test_x.py::test_b1_x\nreason: tests/test_x.py::test_b1_x: ModuleNotFoundError: No module named 'tools'\ntest-result: unavailable tests/test_y.py::test_b2_y\nload-error: ModuleNotFoundError: No module named 'tools' (the slice adds tools/x.py)\nresult: red (import)\n",
+		"text": "reprove-red: <commit>\nbase: <base>\ntest: tests/test_x.py\ntest: tests/test_y.py\nexit: 2\nlog: <tmp:0>/.git/odin/reprove-red/<commit>-d7fda2af.log\nreport: <tmp:0>/.git/odin/reprove-red/<commit>-d7fda2af.report\ntest-result: unavailable tests/test_y.py::test_b2_y\nload-error: ModuleNotFoundError: No module named 'tools' (the slice adds tools/x.py)\nresult: red (import)\n",
 		"odin": {
 			"contract": 1,
 			"command": "reprove-red",
 			"status": "ok",
 			"verdict": "uncertain",
-			"summary": "reprove-red red (import) at <short>: 1 failed-import, 1 unavailable; cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun); 1 of 2 tests not proven: tests/test_y.py::test_b2_y",
+			"summary": "reprove-red red (import) at <short>: 1 unavailable",
 			"data": {
 				"outcome": "red (import)",
 				"commit": "<commit>",
@@ -176,8 +176,6 @@
 				"args": [
 					"--commit",
 					"<commit>",
-					"--test",
-					"tests/test_x.py::test_b1_x",
 					"--test",
 					"tests/test_y.py::test_b2_y",
 					"--",
@@ -193,8 +191,7 @@
 				"runner": [
 					"<node>",
 					"<tmp:0>/rec.mjs",
-					"--junitxml=<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.report",
-					"tests/test_x.py::test_b1_x",
+					"--junitxml=<tmp:0>/.git/odin/reprove-red/<commit>-d7fda2af.report",
 					"tests/test_y.py::test_b2_y",
 					"--copy",
 					"<tmp:1>/report.xml",
@@ -202,34 +199,20 @@
 					"2"
 				],
 				"exit": 2,
-				"log": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.log",
-				"report": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.report",
+				"log": "<tmp:0>/.git/odin/reprove-red/<commit>-d7fda2af.log",
+				"report": "<tmp:0>/.git/odin/reprove-red/<commit>-d7fda2af.report",
 				"copied": ["test: tests/test_x.py", "test: tests/test_y.py"],
 				"support_overlaid": [],
 				"tests": [
 					{
-						"id": "tests/test_x.py::test_b1_x",
-						"bucket": "failed-import",
-						"reason": "ModuleNotFoundError: No module named 'tools'",
-						"green": "green",
-						"green_why": null
-					},
-					{
 						"id": "tests/test_y.py::test_b2_y",
 						"bucket": "unavailable",
 						"reason": null,
-						"green": "untold",
-						"green_why": "the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)"
+						"green": null,
+						"green_why": null
 					}
 				],
-				"green": {
-					"state": "untold",
-					"why": "the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)",
-					"outcome": "green",
-					"exit": 0,
-					"log": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.commit.log",
-					"report": "<tmp:0>/.git/odin/reprove-red/<commit>-a240b62e.commit.report"
-				},
+				"green": null,
 				"load_errors": [
 					"ModuleNotFoundError: No module named 'tools' (the slice adds tools/x.py)"
 				],
@@ -248,7 +231,6 @@
 			},
 			"diagnostics": [
 				"the runner stopped before tests/test_y.py; re-proved it in its own run: red (import)",
-				"cannot tell both halves: tests/test_y.py::test_b2_y: the runner stopped on the base before it. To go on: prove it in a call of its own (data.rerun)",
 				"NEXT: odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
 			],
 			"next": "odin reprove-red --commit <commit> --test tests/test_y.py::test_b2_y --timeout 600 -- <node> <tmp:0>/rec.mjs --junitxml={report} {tests} --copy <tmp:1>/report.xml --code 2"
