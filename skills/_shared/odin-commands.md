@@ -70,8 +70,14 @@ config not named `playwright.config.*` is passed as `--config <name>` (`-c` on a
 rerun line). Vitest gets `--config <name>` too when its default config leaves the test
 out and one other `vitest*.config.*` of the folder includes it, read from their plain
 `include` and `exclude` lists. When that cannot be told, a diagnostic says so and names
-the configs; a run that collects no test in a named file says `the runner collected no
-test in <file>`, and `--config <file>` after `run` is then yours to add. A
+the configs. Run the line as it is: when its run at the base collects no test in the
+file, `odin reprove-red` asks Vitest (`vitest list`, 2.1 and later) which other config
+holds it. One does: the tests run with that one on both sides, and `ran with --config
+<file>` in the summary and a diagnostic says so. Configs named for mutation runs
+(`vitest.<name>-mutation.config.*`, `stryker`) are left out when another holds it. Several
+do, or none: `the runner collected no test in <file>` names the options, and `--config
+<file>` after `run` is then yours to add. A config that only the slice's commit has cannot
+run the base. A
 `describe("B1: ...")` title is never a test of B1: preflight
 gives a `describe title ... is not a test` diagnostic instead.
 
