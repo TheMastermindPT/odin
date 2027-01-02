@@ -67,7 +67,12 @@ a string, and `vite.config.*` or `vitest.config.*` never count), counts. Of the
 configs in the nearest folder holding one, the one whose claimed folder holds
 the spec deepest wins; two equally deep make the line ambiguous. A
 config not named `playwright.config.*` is passed as `--config <name>` (`-c` on a
-rerun line). A `describe("B1: ...")` title is never a test of B1: preflight
+rerun line). Vitest gets `--config <name>` too when its default config leaves the test
+out and one other `vitest*.config.*` of the folder includes it, read from their plain
+`include` and `exclude` lists. When that cannot be told, a diagnostic says so and names
+the configs; a run that collects no test in a named file says `the runner collected no
+test in <file>`, and `--config <file>` after `run` is then yours to add. A
+`describe("B1: ...")` title is never a test of B1: preflight
 gives a `describe title ... is not a test` diagnostic instead.
 
 ## Config And Paths In A Linked Worktree
@@ -244,6 +249,11 @@ The clean copy holds only what git holds, so a test that needs an ignored file, 
 build or a service fails or is skipped there: make it in the command (**Re-proof Links
 And Follow-Up Runs** shows the form), or run it where it can pass. Where that is not
 possible, only the developer accepts without it (`odin accept --unproven`).
+A Playwright test whose app or browser never started is never red: the run is `broken`
+with `cannot be proved here: ...`. An Electron test says that before any launch when git
+ignores the app file it starts and the copy has none. Its windows open on the desktop of
+whoever runs it: preflight and the command say so first, so ask before you run it while
+the developer works.
 
 A row added to a test table (pytest's parametrize, `it.each`, `test.each`, a title made
 in a loop) is proven by the run of the whole test, never by a run of the row alone. The
@@ -460,8 +470,12 @@ first step. While `odin night` is on it goes on where it would stop by day, and
    AskUserQuestion with that JSON at once, unchanged; when that tool does not take it,
    ask the same words in its form. Then start
    `odin run --answer-to=<id> --answer="<their answer>"` the same way, with the id that
-   the stop printed (`data.id`), and each question with the words they chose. The id takes
-   the answer to the session that asked, from any checkout of the repository; the
+   the stop printed (`data.id`). For one question the answer is the label they picked. For
+   several it is one line for each question: its `header` or its whole text as the stop
+   printed it, then `: ` and the label, as in `Scope: Both games`. Words that they typed
+   instead go on that one line too, as they said them. Any other form is refused (exit 2)
+   before the session gets anything, and the refusal prints the lines to fill in. The id
+   takes the answer to the session that asked, from any checkout of the repository; the
    developer never has to type or see it. Never answer for them, not even with the
    recommended option. From PowerShell or cmd, an answer of more than one line goes in a
    UTF-8 file outside the repository: `odin run --answer-to=<id> --answer-file=<path>`. A
@@ -476,10 +490,10 @@ first step. While `odin night` is on it goes on where it would stop by day, and
 6. When the developer wants to change the contract during a build, let the run reach its
    next stop. Do `/odin:revise` with them here, in that worktree, and record the approval
    of every changed file before you go on: an answered session builds at once and does not
-   look at approvals. Then give the open question its answer, each question on its own
-   line with the words they chose, and as the last line, word by word:
-   `The contract changed: read the changed files again.` (Beside any other extra line no
-   choice is kept as theirs.) When the question asks to accept the slice, the answer is
+   look at approvals. Then give the open question its answer in the form of step 3, and as
+   the last line, word by word:
+   `The contract changed: read the changed files again.` (Beside any other extra line the
+   choice is not kept as theirs, or the answer is refused.) When the question asks to accept the slice, the answer is
    that changes are requested, never Accept: that commit was built under the old contract.
    When the stop is no question but the acceptance, do not accept it either, and do not
    start `odin run` yet, since the gates of the old commit still count: run
@@ -878,7 +892,10 @@ slice's accepted commit (for the first slice, the merge-base with `origin/HEAD`
 and `main`; when they differ and one holds the other, the newer one, or the older
 one when the newer is the candidate itself, and the output says so; with neither
 ref and no remote-tracking branch, the merge-base with `master`, or with the only
-branch there is). A worked-out
+branch there is). When the branch also holds another feature, a first slice starts
+at the newest commit there that a slice of that feature was accepted at, as in
+`odin next`, unless work of its own is in that commit already; a base that only a
+preflight ran on never moves it. A worked-out
 patch is a `git diff` under
 `<git-common-dir>/odin/patches/`, which `odin clean` sweeps. A bare `odin accept`
 takes the branch head, and asks for its proofs like any accept. The first diagnostic, a `context:` line, says what was chosen and from

@@ -17,7 +17,7 @@ import { realPosix } from "../skills/_shared/real-path.mjs";
 import { shellWords } from "../skills/_shared/shell-word.mjs";
 import { gitStateAt, suiteRunsFile } from "../skills/_shared/suite-runs.mjs";
 import { suiteRun } from "../src/run-suite.ts";
-import { acceptYes, answer } from "./helpers/accept-fixtures.mjs";
+import { acceptYes } from "./helpers/accept-fixtures.mjs";
 import { fakeClaude } from "./helpers/fake-claude.mjs";
 import {
 	approved,
@@ -35,7 +35,7 @@ import {
 	validation,
 } from "./helpers/next-fixtures.mjs";
 import { run } from "./helpers/run-window.mjs";
-import { recordAcceptance } from "./helpers/said-yes.mjs";
+import { answerTo, recordAcceptance } from "./helpers/said-yes.mjs";
 import { git, ignoredOdinRepo, put, status, temps } from "./helpers/status.mjs";
 import { scaled } from "./helpers/timeout.mjs";
 
@@ -503,7 +503,7 @@ describe("the run of the full suite that is owed", () => {
 				`the full suite ran after the merge of the target and failed. The reason given: ${why}.`,
 			);
 			expect(question.question).not.toContain("no program");
-			answer(dir, question.question, question.options[0].label);
+			answerTo(dir, question, question.options[0].label);
 			expect(odin(dir, call).envelope.data.decision).toBe("recorded");
 			expect(walk(dir)).toMatchObject({ lines: [], state: "more-or-finish" });
 		},

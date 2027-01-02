@@ -24,6 +24,7 @@ import {
 	unsure,
 } from "./next-state.ts";
 import { statusNext } from "./next-step.ts";
+import type { startPastOthers } from "./slice-start.ts";
 import type { BriefView, FeatureView, SliceView } from "./status-artifacts.ts";
 import {
 	approvalOwed,
@@ -191,6 +192,9 @@ export type FirstWork = {
 	readonly ranOn: () => string | null;
 	/** The preflight call of the work, its base left to fill in. */
 	readonly preflight: () => string;
+	/** Where the work starts when accepted slices of other features lie past `base`
+	    (slice-start.ts startPastOthers), or null. */
+	readonly pastOthers: (base: string) => ReturnType<typeof startPastOthers>;
 };
 
 /** The base a preflight of the work ran on, which is then told, or null. */
@@ -227,7 +231,8 @@ const withoutTarget = (
     the default branch itself), the one its own preflight ran on; without that, the
     candidate itself, as work not built yet. That too when
     an unpushed `main` (or an `origin/HEAD` not pulled) holds all of it and it is not
-    `isBuilt`: a new branch made there has only that branch's own commits. */
+    `isBuilt`: a new branch made there has only that branch's own commits. On a branch that
+    holds another feature too, the work starts after what was accepted of that one. */
 export const firstBase = (
 	r: NextReads,
 	candidate: string,
@@ -237,6 +242,13 @@ export const firstBase = (
 	if ("why" in found) return withoutTarget(r, found, work);
 	if (found.sha === candidate) return ranBase(r, work) ?? candidate;
 	if (found.isHeld === true && !work.isBuilt()) return candidate;
+	const start = work.pastOthers(found.sha);
+	if (start !== null) {
+		r.notes.add(
+			`${BASE_MARK}${short(start.sha)}, where slice ${start.after} of this branch was accepted`,
+		);
+		return start.sha;
+	}
 	if (found.passed !== undefined)
 		r.notes.add(
 			`${BASE_MARK}${short(found.sha)}, the merge-base with ${found.refs[0]}${found.passed}`,

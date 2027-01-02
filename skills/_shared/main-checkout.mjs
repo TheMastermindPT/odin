@@ -11,7 +11,7 @@
 // checkout: `.odin/` is usually gitignored, so the files `odin status` reads there and
 // names `.odin/...` are not in the worktree.
 //
-// Importable: repoRootOf, gitFoldersOf, mainCheckoutOf, foundPath.
+// Importable: repoRootOf, gitFoldersOf, mainCheckoutOf, checkoutHolding, foundPath.
 
 import { existsSync, lstatSync, readFileSync, statSync } from "node:fs";
 import {
@@ -94,6 +94,21 @@ export const mainCheckoutOf = (root) => {
 		`cannot tell the main checkout of this worktree: its git folder ${realPosix(common)} is kept apart from it; a .odin/ that is only there (.odin/config.json too) is not read here`,
 	);
 	return null;
+};
+
+/** The common git dir of the checkout at `root`, or undefined when it cannot be told. */
+const commonOf = (root) => {
+	const { common } = gitFoldersOf(root);
+	return common && realPosix(common);
+};
+
+/** The top folder of the checkout that holds the file `path`, when that is one of the same
+    repository as the checkout at `root` (the main one, or another worktree); else `root`. */
+export const checkoutHolding = (path, root) => {
+	const own = repoRootOf(dirname(path));
+	if (own === null) return root;
+	const common = commonOf(own);
+	return common !== undefined && common === commonOf(root) ? own : root;
 };
 
 const isFile = (path) =>

@@ -6,9 +6,14 @@
 // run folder (fromRunRoot), and whether they show a whole test file passing (fileUnshown).
 // No judgment of failure reasons: that is import-red.mjs's and js-import-red.mjs's.
 //
+// It also tells a run whose report holds no test of a file it was given (uncollectedIn,
+// isEmptyRun), and one whose app never started (unprovable).
+//
 // Importable: parseJunit, fromRunRoot, pytestFaultReason, bucketOf, recordsOf,
-// tablePlaceOf, fileUnshown.
+// tablePlaceOf, fileUnshown, reportPaths, uncollectedIn, isEmptyRun, unprovable.
 
+import { relative, resolve } from "node:path";
+import { BUILD_FIRST } from "./electron-launch.mjs";
 import { firstLine } from "./playwright-report.mjs";
 import { extOf } from "./source-vocab.mjs";
 import { titlePattern } from "./title-pattern.mjs";
@@ -268,6 +273,49 @@ const isOfFile = (r, paths) =>
 		const dotted = dottedOf(path);
 		return `${r.classname || r.name}.`.startsWith(`${dotted}.`);
 	});
+
+/** The ways a report may write the test file at `path` of the run folder `runDir` of the
+    scratch copy: from that folder, from the top folder, absolute. */
+export const reportPaths = ({ runDir, scratch }, path) => {
+	const at = resolve(runDir, path);
+	const top = relative(scratch, at).replace(/\\/g, "/");
+	return [path, top, at.replace(/\\/g, "/")];
+};
+
+/** The test files the run was given that its report holds no test of, each with what to do
+    (odin#134): a Map(path -> why). None in a Python run, whose exit code tells it, nor for
+    a report that says why the runner stopped. */
+export const uncollectedIn = (run, { records, broken, stopped }) => {
+	const isSilent = [run.python, broken, stopped, !records].some(Boolean);
+	const isGone = (path) =>
+		!records.some((record) => isOfFile(record, reportPaths(run, path)));
+	return new Map(
+		(isSilent ? [] : run.selected.filter(isGone)).map((path) => [
+			path,
+			`the runner collected no test in ${path}; if another config holds it, pass --config <file>`,
+		]),
+	);
+};
+
+/** True for a run that names no test, not Python's, whose report holds none: a runner that
+    found no test exits 1 (Vitest), yet nothing ran, so nothing is red. */
+export const isEmptyRun = ({ python, named }, { records }) =>
+	!python && named.length === 0 && records?.length === 0;
+
+/** Why a run proves nothing here, or undefined: one of its named tests, or any test of a
+    run that names none, failed because its app never started (playwright-report.mjs
+    `unlaunched`), so it says nothing of the code: a set-up failure, never a red. */
+export const unprovable = ({ records = [] }, named) => {
+	const own =
+		named.length > 0
+			? named.flatMap((test) => recordsOf(records, test))
+			: records;
+	const test = own.find(({ unlaunched }) => unlaunched);
+	return (
+		test &&
+		`cannot be proved here: the app of ${test.classname} :: ${test.name} did not start (${test.failure ?? "no message"}), so none of its code was tested; ${BUILD_FIRST}`
+	);
+};
 
 /** Why the records do not show that every test of a file passes, or undefined: `paths` are
     the ways a report may write the file (from the run folder, from the top folder,

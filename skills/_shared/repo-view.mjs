@@ -30,6 +30,7 @@ import {
 	locateJs,
 } from "./facts/js-decide.mjs";
 import {
+	framePython,
 	holdsPython,
 	locatePython,
 	pythonIds,
@@ -106,7 +107,7 @@ const READERS = {
 		titles: pythonTitlesFor,
 		describes: () => [],
 		doubt: () => undefined,
-		frame: (_facts, path, source, title) => testFrame(source, title, path),
+		frame: framePython,
 	},
 	js: {
 		locate: locateJs,

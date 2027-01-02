@@ -215,6 +215,32 @@ describe("an acceptance is recorded only on a yes to Odin's own question", () =>
 	);
 
 	it.each([
+		["its header", ({ header }) => `${header}: `],
+		["its text and an equals sign", ({ question }) => `${question} = `],
+	])(
+		"a yes picked beside another question stays one when odin run gets it by %s",
+		(_, nameOf) => {
+			const w = proven();
+			const question = refused(w, acceptS1(w));
+			const [other] = JSON.parse(ownPanel("Which?", "Old")).questions;
+			answered(w.main, "window", panelOf(question), "1. Accept");
+			const asked = JSON.stringify({ questions: [other, question] });
+			const answer = `Go on: Old\n${nameOf(question)}1. Accept`;
+			const now = Date.now();
+			const given = { asked, askedAt: null, answer, now };
+			const at = {
+				root: w.dir,
+				gitDir: gitDirOf(w.dir),
+				commonDir: commonDirOf(w.dir),
+			};
+			keepAnswer(at, "session", answerRecord(given), asked);
+			const done = acceptS1(w);
+			expect(isRecorded(done), done.envelope.summary).toBe(true);
+		},
+		TIMEOUT,
+	);
+
+	it.each([
 		["translated", ["1. Bavo", "2. Zumi kelo"], "1. Bavo", true],
 		["without numbers", ["Accept", "Request changes"], "Accept", true],
 		["translated, the no", ["1. Bavo", "2. Zumi kelo"], "2. Zumi kelo", false],

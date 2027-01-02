@@ -259,10 +259,14 @@ describe("the command that a stop prints works from where the caller stands", ()
 		() => w.claude.print(text("I read the spec.")),
 		() => w.claude.stop({ lines: [result("Broken", { is_error: true })] }),
 	];
+	// A month from now: a fixed date is the past some day, and then the run does not stop.
+	const later = new Intl.DateTimeFormat("en-US", {
+		...{ month: "short", day: "numeric", timeZone: "UTC" },
+	}).format(Date.now() + 30 * 86_400_000);
 	const limited = (w) => [
 		() => w.claude.called(1),
 		() => w.claude.print(text("I read the spec.")),
-		() => w.claude.limit("You've hit your limit · resets Jan 1, 2pm (UTC)"),
+		() => w.claude.limit(`You've hit your limit · resets ${later}, 2pm (UTC)`),
 	];
 
 	it.each([

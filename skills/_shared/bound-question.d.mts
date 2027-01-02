@@ -31,3 +31,16 @@ export declare const CHOICES: Readonly<
 export declare const QUESTION_MAX: number;
 
 export declare const acceptQuestion: (slices: readonly ToAccept[]) => Asked;
+
+/** What a yes to waiveQuestion covers: `gap` is a hash of all that is missing and why. */
+type Waived = {
+	readonly name: string;
+	readonly hash: string;
+	readonly commit: string;
+	readonly gap: string;
+};
+
+export declare const waiveQuestion: (
+	slice: Omit<Waived, "name"> & { readonly artifact: string },
+	text: string,
+) => Asked & { readonly items: readonly [Waived] };

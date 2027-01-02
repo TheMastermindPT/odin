@@ -11,11 +11,15 @@
 // takes it back (withdrawAnswer): what stands as the human answer is never one that no
 // session heard.
 //
+// An answer to several questions has one line for each: the question's header or text, `: `
+// and the label or the developer's own words. Any other is refused before it is sent
+// (unreadable).
+//
 // The window that asked may stand in another worktree. Its own hook then kept the answer
 // there too, where it would look like an answer to whatever is recorded from there next,
 // so it is dropped there once it is kept here (dropAnswerTo).
 //
-// Importable: answerRecord, keepAnswer, withdrawAnswer, readAnswerOf, putAnswer, dropAnswer,
+// Importable: answerRecord, unreadable, keepAnswer, withdrawAnswer, readAnswerOf, putAnswer, dropAnswer,
 // dropAnswerTo, isAnswerTo, lateText, CHANGED_NOTE, Kept.
 
 import { createHash } from "node:crypto";
@@ -57,56 +61,120 @@ export type Kept = {
 
 type Asked = { readonly [field: string]: unknown };
 
-/** The lines of an answer that say something; none when they cannot be told apart. */
-type Answer = { readonly lines: readonly string[]; readonly isOnly: boolean };
-
 /** `text` as it is compared: the window shows a question on one line, and may write an
     accent as one character or as two. */
 const compared = (text: unknown): string => plain(String(text)).normalize();
 
-/** `answer` to `questions`, read. With several of them, a line that names none may take
-    back any of them, so then no line counts. */
+/** What may name each of `questions` at the start of a line: its text, and its header where
+    that is no name of another one. */
+const namesOf = (questions: readonly unknown[]): readonly string[][] => {
+	const all = questions.map((one) => {
+		const { question, header } = Object(one) as Asked;
+		return [compared(question), compared(header ?? "")] as const;
+	});
+	return all.map(([text, header], i) => {
+		const isShared = all.some(
+			(names, at) => at !== i && names.includes(header),
+		);
+		return header === "" || isShared ? [text] : [text, header];
+	});
+};
+
+/** How much of `line` says which question it answers: one of `names`, and `: ` or ` = `. */
+const startOf = (line: string, names: readonly string[]): number =>
+	Math.max(
+		0,
+		...names
+			.flatMap((name) => [`${name}: `, `${name} = `])
+			.filter((start) => line.startsWith(start))
+			.map(({ length }) => length),
+	);
+
+/** A line of an answer, and the words of it after the name of its question. */
+type Line = { readonly line: string; readonly words: string };
+
+/** What an answer says: per question the lines for it, and the lines that name none. */
+type Answer = {
+	readonly own: readonly (readonly Line[])[];
+	readonly unnamed: readonly string[];
+};
+
+/** `answer` to `questions`, read. A line is for the question with the longest name at its
+    start. The only question may be answered without a name: each line is for it. */
 const readAnswer = (answer: string, questions: readonly unknown[]): Answer => {
-	const names = questions.map((one) => compared(Object(one).question));
+	const names = namesOf(questions);
+	const noise = ["", CHANGED_NOTE, ...names.map(([text]) => text)];
 	const lines = answer
 		.split("\n")
 		.map(compared)
-		.filter((line) => !["", CHANGED_NOTE, ...names].includes(line));
+		.filter((line) => !noise.includes(line))
+		.map((line) => {
+			const starts = names.map((some) => startOf(line, some));
+			return { line, starts, start: Math.max(...starts) };
+		});
 	const isOnly = questions.length === 1;
-	const isNamed = (line: string): boolean =>
-		names.some((name) => line.startsWith(`${name}: `));
-	return { lines: isOnly || lines.every(isNamed) ? lines : [], isOnly };
+	return {
+		own: names.map((_, i) =>
+			lines
+				.filter(
+					({ starts, start }) => isOnly || (start > 0 && starts[i] === start),
+				)
+				.map(({ line, start }) => ({ line, words: line.slice(start) })),
+		),
+		unnamed: lines.flatMap(({ line, start }) => (start > 0 ? [] : [line])),
+	};
 };
 
-/** The label of `options` that the one line of `answer` for this question gives, after the
-    question's text or, for the only question, alone; else `other`. A label beside other
-    words, on its line or on another, is none: "not Old" is no "Old". */
-const labelIn = (
-	{ question, options }: Asked,
-	{ lines, isOnly }: Answer,
-): string => {
-	const start = `${compared(question)}: `;
-	const own = lines.filter((line) => isOnly || line.startsWith(start));
-	if (own.length !== 1) return "other";
-	const [line = ""] = own;
-	const given = line.startsWith(start) ? line.slice(start.length) : line;
+/** The label of `options` that the one line in `own` gives, alone or after the question's
+    name; else `other`. A label beside other words, on its line or on another, is none: "not
+    Old" is no "Old". */
+const labelIn = ({ options }: Asked, own: readonly Line[]): string => {
+	const [said] = own;
+	if (said === undefined || own.length !== 1) return "other";
+	const given = [said.line, said.words];
 	const labels = (Array.isArray(options) ? options : [])
 		.map((option) => String(Object(option).label ?? ""))
-		.filter((label) => label !== "" && compared(label) === given);
+		.filter((label) => label !== "" && given.includes(compared(label)));
 	return labels.length === 1 ? String(labels[0]) : "other";
+};
+
+/** Why the answer to several questions in `asked` cannot be told apart, with the lines to
+    give instead; null when it can, and for one question, which takes any words. Each of
+    several needs its line: one kept as `other` would take the place of the pick that the
+    developer made in the window. */
+export const unreadable = (
+	asked: string,
+	answer: string,
+): { readonly why: string; readonly form: readonly string[] } | null => {
+	const questions = listOf(asked) ?? [];
+	if (questions.length < 2) return null;
+	const names = namesOf(questions).map((some) => some.at(-1) ?? "");
+	const { own, unnamed } = readAnswer(answer, questions);
+	const missing = names.filter((_, i) => own[i]?.length === 0);
+	const [line] = unnamed;
+	if (line === undefined && missing.length === 0) return null;
+	return {
+		why:
+			line === undefined
+				? `no line answers ${missing.map((name) => `"${name}"`).join(", ")}`
+				: `the line "${line}" names none of them`,
+		form: names.map(
+			(name) => `${name}: <the label they picked, or their own words>`,
+		),
+	};
 };
 
 const hashOf = (text: string): string =>
 	createHash("sha256").update(text).digest("hex");
 
-const recordOf = (asked: unknown, answer: Answer) => {
+const recordOf = (asked: unknown, own: readonly Line[]) => {
 	const fields = Object(asked) as Asked;
 	const { question, header } = fields;
 	const text = typeof question === "string" ? question : "";
 	return {
 		header: typeof header === "string" ? header : null,
 		question_sha256: hashOf(text),
-		answer: labelIn(fields, answer),
+		answer: labelIn(fields, own),
 	};
 };
 
@@ -114,11 +182,11 @@ const recordOf = (asked: unknown, answer: Answer) => {
 export const answerRecord = (given: Given): Kept => {
 	const { asked, askedAt, answer, now } = given;
 	const questions = listOf(asked) ?? [{ question: asked }];
-	const read = readAnswer(answer, questions);
+	const { own } = readAnswer(answer, questions);
 	return {
 		at: new Date(now).toISOString(),
 		question_at: askedAt,
-		questions: questions.map((question) => recordOf(question, read)),
+		questions: questions.map((one, i) => recordOf(one, own[i] ?? [])),
 	};
 };
 

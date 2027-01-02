@@ -6,7 +6,7 @@
 // named test is matched; a nested title is `describe › title`, one record per project.
 // A stand-in copies a prepared report, so no Playwright needs to be installed.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -355,6 +355,157 @@ describe("reprove-red on a Playwright JSON report", () => {
 				.toContain(
 					"test-result: unavailable web/tests/e2e/login.spec.ts::B1: signs in",
 				);
+		},
+		TEST_TIMEOUT,
+	);
+});
+
+describe("reprove-red on a test that launches an app (odin#131)", () => {
+	const TITLE = "login.spec.ts::B1: signs in";
+	const failing = (...messages) => ({
+		projectName: "a",
+		status: "unexpected",
+		expectedStatus: "passed",
+		results: [
+			{
+				status: "failed",
+				error: { message: messages[0] },
+				errors: messages.map((message) => ({ message })),
+			},
+		],
+	});
+	const FRAME = "\n  8 |\n> 9 |   app = await _electron.launch({ args });\n";
+
+	it.each([
+		["Electron", ["Error: electron.launch: Process failed to launch!"]],
+		["a browser", ["Error: browserType.launch: Executable doesn't exist"]],
+		[
+			"time out in the launch",
+			[
+				"\u001b[31mTest timeout of 30000ms exceeded.\u001b[39m",
+				"Error: electron.launch: Target page, context or browser has been closed",
+			],
+		],
+		["time out on its line", [`Test timeout of 30000ms exceeded.${FRAME}`]],
+	])(
+		"an app that did not start cannot be proved here, never red: %s",
+		(_name, messages) => {
+			const r = reprove(appSlice(), {
+				titles: [TITLE],
+				report: reportOf({
+					specs: [spec("B1: signs in", failing(...messages))],
+				}),
+			});
+			expect(lastLine(r.lines)).toMatch(
+				/^result: broken: cannot be proved here: the app of tests\/e2e\/login\.spec\.ts :: B1: signs in did not start \(/,
+			);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["an assertion, then a launch", ["Error: no", "Error: electron.launch: x"]],
+		["a plain time out", ["Test timeout of 30000ms exceeded."]],
+	])(
+		"a test that failed by itself stays red: %s",
+		(_name, messages) => {
+			const other = failing("Error: electron.launch: x");
+			const r = reprove(appSlice(), {
+				titles: [TITLE],
+				report: reportOf({
+					specs: [
+						spec("B1: signs in", failing(...messages)),
+						spec("B9: not named", other),
+					],
+				}),
+			});
+			expect(lastLine(r.lines)).toBe("result: red");
+		},
+		TEST_TIMEOUT,
+	);
+
+	/** The stand-in as Playwright's own command, so nothing is launched: it writes a red
+	    report and the file RAN. */
+	const CLI = `const { writeFileSync } = require("node:fs");
+writeFileSync(process.env.RAN, "");
+const spec = { title: "B1: opens", tests: [{ status: "unexpected", results: [{ error: { message: "Error: no" } }] }] };
+writeFileSync(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE, JSON.stringify({ config: { rootDir: process.cwd() }, suites: [{ file: "e2e/a.spec.ts", specs: [spec] }] }));
+process.exit(1);
+`;
+	const CLI_PATH = "node_modules/@playwright/test/cli.js";
+	/** reprove-red on a slice adding `e2e/a.spec.ts`, which imports the app's fixture
+	    `app`; `dist/` is ignored, and there in the checkout. */
+	const launching = ({ app, config = "export default {};\n", command }) => {
+		const repo = newRepo();
+		put(repo, ".gitignore", "node_modules/\ndist/\n");
+		put(repo, "package.json", '{ "main": "dist/main.cjs" }\n');
+		put(repo, "playwright.config.ts", config);
+		put(repo, "e2e/app.ts", app);
+		commitAll(repo, "base");
+		put(repo, CLI_PATH, CLI);
+		put(repo, "dist/main.cjs", "");
+		put(repo, "e2e/a.spec.ts", 'import "./app";\ntest("B1: opens", go);\n');
+		const commit = commitAll(repo, "slice");
+		const runner = command ?? [NODE, CLI_PATH, "test"];
+		const marker = join(tempDir(), "ran");
+		const r = runHelper(
+			[
+				...["--commit", commit, "--test", "e2e/a.spec.ts::B1: opens"],
+				...["--link", "node_modules", "--env", `RAN=${marker}`],
+				...["--env", "PLAYWRIGHT_JSON_OUTPUT_FILE={report}"],
+				...["--", ...runner, "{tests}"],
+			],
+			repo,
+		);
+		return { ...r, ran: existsSync(marker) };
+	};
+	const launch = (args) =>
+		`import { _electron } from "@playwright/test";\nimport path from "node:path";\nconst MAIN = path.join(__dirname, "..", "dist", "main.cjs");\nexport const go = () => _electron.launch({ args: [${args}] });\n`;
+	const WINDOWS =
+		"reprove-red: e2e/a.spec.ts launches an Electron app (in e2e/app.ts): its windows open on this desktop, on the base and again on the commit\n";
+
+	it.each([
+		["a path", '"--no-sandbox", "dist/main.cjs"'],
+		["a joined path", 'path.join(__dirname, "../dist/main.cjs")'],
+		["a constant", "MAIN"],
+		["a folder's main", '"."'],
+	])(
+		"an ignored app file the copy lacks is said before anything is launched: %s",
+		(_name, args) => {
+			const r = launching({ app: launch(args) });
+			expect(r.status).toBe(2);
+			expect(r.stderr).toMatch(
+				/^reprove-red: broken: cannot be proved here: e2e\/a\.spec\.ts launches dist\/main\.cjs, which git ignores, so the clean copy has none and nothing was launched; /,
+			);
+			expect(r.ran).toBe(false);
+		},
+		TEST_TIMEOUT,
+	);
+
+	it.each([
+		["a path built in code", { app: launch("find()") }],
+		["a file git does not ignore", { app: launch('"lib/main.cjs"') }],
+		[
+			"a set-up that may build it",
+			{
+				app: launch("MAIN"),
+				config: 'export default { globalSetup: "./build.ts" };\n',
+			},
+		],
+		[
+			"a command that may build it",
+			{
+				app: launch("MAIN"),
+				command: [NODE, "-r", `./${CLI_PATH}`, "-e", "0"],
+			},
+		],
+	])(
+		"what may be there is run, its windows told first: %s",
+		(_name, call) => {
+			const r = launching(call);
+			expect(r.ran).toBe(true);
+			expect(r.stderr).toBe(WINDOWS);
+			expect(lastLine(r.lines)).toBe("result: red");
 		},
 		TEST_TIMEOUT,
 	);

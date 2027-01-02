@@ -11,9 +11,6 @@
 // words that are shown are the same. `<slice>` is a hash of the feature, the slice and
 // the commit, by which the lists of an accepted commit are found again (listsOf).
 //
-// An older odin always asked the whole text, with the kinds in another order. A yes to that
-// one still counts (`older`): it named the very same things.
-//
 // Importable: waiverTexts, listsOf, WaiverPlace.
 
 import { createHash } from "node:crypto";
@@ -25,7 +22,6 @@ import {
 	gapsIn,
 	gapText,
 	headOf,
-	OLDER_ORDER,
 	WORST_FIRST,
 } from "./waiver-gaps.ts";
 import { shortText } from "./waiver-short.ts";
@@ -102,23 +98,24 @@ const listText = (
 	].join("\n")}\n`;
 };
 
-/** The question to accept without `missing` for the reason `why`; the same one as an older
-    odin asked it; and the list to keep when the question names it, else null. */
+/** The question to accept without `missing` for the reason `why`; a hash of all that it is
+    about, also of what is cut (`gap`); and the list to keep when the question names it, else
+    null. */
 export const waiverTexts = (
 	place: WaiverPlace,
 	missing: readonly Missing[],
 	why: string,
 ): {
 	readonly question: string;
-	readonly older: string;
+	readonly gap: string;
 	readonly list: { readonly path: string; readonly text: string } | null;
 } => {
 	const gaps = gapsIn(missing, WORST_FIRST);
 	const whole = wholeText(place, gaps, why);
-	const older = wholeText(place, gapsIn(missing, OLDER_ORDER), why);
+	const gap = hashOf([place.commit, whole], 64);
 	if (whole.length <= QUESTION_MAX)
-		return { question: inOrder(whole), older, list: null };
-	const id = hashOf([place.commit, whole], 12);
+		return { question: inOrder(whole), gap, list: null };
+	const id = gap.slice(0, 12);
 	const path = `${place.lists}/${listsOf(place)}${id}.md`;
 	return {
 		question: shortText(
@@ -132,7 +129,7 @@ export const waiverTexts = (
 			},
 			gaps,
 		),
-		older,
+		gap,
 		list: { path, text: inOrder(listText(place, gaps, why)) },
 	};
 };
