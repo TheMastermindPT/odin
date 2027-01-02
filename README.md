@@ -32,6 +32,7 @@ If your project has JavaScript or TypeScript tests, you also need [ast-grep](htt
 - **It is slower than just asking for the code**, and its reviews use extra tokens.
 - **It lowers the problems below, it does not remove them.** You still have to read what it shows you.
 - **Its hooks also work in projects where you don't use Odin.** They block reading secret files, unless you allow one. They ask before a push, a change on GitHub, a new worktree, a command that prints a saved login, or a change to the settings of Git or Claude Code. Questions about commits and new branches come only in projects that have an `.odin/` folder.
+- **Some of its skills run terminal commands without Claude Code's usual permission question.** While `annotate`, `diagnose`, `graduate`, `implement`, `init`, `issue`, `pr`, `validate` or `wayfinder` is at work, any command is allowed in advance, because they run your tests and tools all the time. Odin's own questions, as before a push, still come. To change that, set `ask` or `deny` rules in your Claude Code permissions.
 
 ## You have been here before
 
