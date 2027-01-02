@@ -40,6 +40,9 @@ export type Call = {
 	readonly command: readonly [string, ...string[]];
 	/** How long the command may run (ms); null for as long as it likes. */
 	readonly timeLimit: number | null;
+	/** Whether it is a short run, whose limit `--short` sets. Not in the call of an older
+	    Odin, whose waiting process starts the launcher that is installed by then. */
+	readonly isShort?: boolean;
 	/** Where the command runs. */
 	readonly cwd: string;
 };
@@ -90,13 +93,14 @@ const stopRest = (base: string): void => {
 
 /** Runs `command` in `cwd` on this process's own stdin, stdout and stderr. */
 export const runThere = ({ root, env, ...asked }: There): Ended => {
-	const { cwd, held } = asked;
+	const { held } = asked;
 	const calls = join(root, "calls");
 	mkdirSync(calls, { recursive: true, mode: 0o700 });
 	const id = `${process.pid}-${randomBytes(4).toString("hex")}`;
 	const base = join(calls, id);
-	const { command, timeLimit } = asked;
-	const call: Call = { owner: process.pid, held, command, timeLimit, cwd };
+	const { command, timeLimit, isShort, cwd } = asked;
+	const owner = process.pid;
+	const call: Call = { owner, held, command, timeLimit, isShort, cwd };
 	try {
 		writeFileSync(`${base}.json`, JSON.stringify(call), { mode: 0o600 });
 		const { file, args, verbatim } = launchOf(base);

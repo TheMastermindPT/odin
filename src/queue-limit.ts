@@ -6,7 +6,10 @@
 // otherwise. The wait for the turn is no
 // part of it. A command that is ended so has no exit code, so it is on no record as a run.
 //
-// Importable: timeLimitOf, nightLimit.
+// A short run (`--short`) passes the heavy ones in the line, so it always has a limit, by
+// day and at night: SHORT_MIN, or less when the call says so. That keeps the word honest.
+//
+// Importable: timeLimitOf, shortLimitOf, nightLimit.
 
 import { join } from "node:path";
 import {
@@ -46,6 +49,19 @@ export const timeLimitOf = (
 		text === undefined && isNightSession(join(cwd, "command"), cwd);
 	const minutes = isNight ? nightMinutes(cwd) : Number(text ?? 0);
 	return minutes === 0 ? null : Math.min(minutes * 60_000, LONGEST_MS);
+};
+
+/** The most minutes a short run may take. */
+const SHORT_MIN = 2;
+
+/** The limit of a `--short` call in `cwd` with `--time-limit <text>` (ms). */
+export const shortLimitOf = (text: string | undefined, cwd: string): number => {
+	const limit = timeLimitOf(text ?? String(SHORT_MIN), cwd);
+	if (limit === null || limit > SHORT_MIN * 60_000)
+		throw new UsageError(
+			`--short allows ${SHORT_MIN} minutes at most, so --time-limit can only lower that: ${text}. Leave out --short for a longer run`,
+		);
+	return limit;
 };
 
 /** The arguments that limit a command which `odin run` itself starts in `cwd`: none by

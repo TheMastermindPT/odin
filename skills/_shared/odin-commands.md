@@ -657,7 +657,7 @@ marked `unsure:` (exit 0 `acceptable` or `uncertain`, exit 2 for a broken map).
 
 ## Heavy Commands Take Turns
 
-`odin queue [--slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] -- <command> [args...]`
+`odin queue [--short | --slots <n>] [--max-wait <minutes>] [--time-limit <minutes>] [--label <text>] -- <command> [args...]`
 runs a command when no other `odin queue` on this computer runs one, in any repository.
 With `--slots 2`, two run at once: the largest number that a running or waiting call asked
 for counts for all of them, in the order they came. Inside `odin run` one run
@@ -666,7 +666,13 @@ worker count, unless the tests must run one after the other.
 
 - **Use it for** a full test suite, a mutation run or a build: several at once slow the
   computer down until tests fail only by timeout.
-- **Not for** a focused test, a lint, `odin preflight` or `odin reprove-red`.
+- **With `--short`** for a few test files or a single spec that end within 2 minutes:
+  `odin queue --short -- pnpm vitest run a.test.ts`. It passes the heavy runs, at work or
+  waiting, and waits only for another short run and for free memory. Over 2 minutes
+  (`--time-limit` can only lower that) it is ended, exit 125, no result: run it again
+  without `--short`. Never for a suite, a mutation run or a build.
+- **Not for** one quick test, a lint, `odin preflight` or `odin reprove-red`: run those
+  without the queue.
 
 Example: `odin queue --label "full suite" -- pnpm test`. The command is one program with
 its arguments; for a shell line use `-- bash -c "<line>"`.
