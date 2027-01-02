@@ -45,11 +45,12 @@
 
 import {
 	type AcceptanceResult,
+	type HumanYes,
 	planAcceptance,
 	recordAcceptance,
 	type Unproven,
 } from "../skills/_shared/acceptance.mjs";
-import { approvalFile, type Provenance } from "../skills/_shared/approval.mjs";
+import { approvalFile } from "../skills/_shared/approval.mjs";
 import type { Question, ToAccept } from "../skills/_shared/bound-question.mjs";
 import {
 	type AcceptPlace,
@@ -218,7 +219,7 @@ const owedRefusal = (
 };
 
 /** What the developer accepts without, and the yes that said so. */
-type Waived = { readonly unproven: Unproven; readonly answer: Provenance };
+type Waived = { readonly unproven: Unproven; readonly answer: HumanYes };
 
 /** What the developer answered to the question about exactly that gap; null when it cannot
     be asked: no reason is given, or a proof that is missing may not be waived. */

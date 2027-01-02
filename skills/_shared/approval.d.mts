@@ -82,6 +82,8 @@ export declare const provenanceFor: (
 ) => {
 	readonly provenance: Provenance | null;
 	readonly note: string | null;
+	/** When the question of that yes was asked; only from `odin run`. */
+	readonly question_at?: string | null;
 	readonly question?: Question | null;
 };
 export declare const recordApproval: (

@@ -20,12 +20,8 @@
 //
 // Importable: missingAt, waiverQuestion, waivedBy.
 
-import type { Unproven } from "../skills/_shared/acceptance.mjs";
-import {
-	type Provenance,
-	printedFor,
-	provenanceFor,
-} from "../skills/_shared/approval.mjs";
+import type { HumanYes, Unproven } from "../skills/_shared/acceptance.mjs";
+import { printedFor, provenanceFor } from "../skills/_shared/approval.mjs";
 import {
 	type Question,
 	waiveQuestion,
@@ -182,7 +178,7 @@ export const waiverQuestion = (
 /** The yes to that question, or why there is none and the question to ask, null where asking
     changes nothing. */
 export type WaiverAnswer =
-	| { readonly answer: Provenance }
+	| { readonly answer: HumanYes }
 	| {
 			readonly answer: null;
 			readonly note: string;
@@ -191,7 +187,8 @@ export type WaiverAnswer =
 
 /** What the developer answered to the very question about `missing` and `why`, in any
     worktree, by the rules of every question that Odin prints (approval.mjs provenanceFor).
-    A yes given before the contract was approved was about the contract before. */
+    A yes given before the contract was approved was about the contract before, and so was
+    one whose question was asked before that. */
 export const waivedBy = (
 	place: AcceptPlace,
 	missing: readonly Missing[],
@@ -199,18 +196,20 @@ export const waivedBy = (
 ): WaiverAnswer => {
 	const { file, worktree, approvedAt = 0 } = place;
 	const asked = waiverQuestion(place, missing, why);
-	const { provenance, note, question } = provenanceFor(file, worktree, {
+	const found = provenanceFor(file, worktree, {
 		kind: "waive",
 		slice: asked.items[0],
 		asked: () => asked,
 	});
+	const { provenance, question_at = null, note, question } = found;
 	if (provenance === null)
 		return { answer: null, note: note ?? "", question: question ?? null };
-	if (Date.parse(provenance.asked_at) >= approvedAt)
-		return { answer: provenance };
+	const { asked_at: at, session_id, questions } = provenance;
+	if (Date.parse(question_at ?? at) >= approvedAt)
+		return { answer: { at, session_id, questions, question_at } };
 	return {
 		answer: null,
-		note: "the contract was approved again after that yes: ask the question given here",
+		note: "the contract was approved again after that question was asked: ask the question given here",
 		question: printedFor(file, worktree, asked),
 	};
 };
