@@ -507,6 +507,11 @@ const languagePlan = (changes, sliced, { runners, language, overlay }) => {
 	return { ...plan, lines: [...plan.lines, ...notRun] };
 };
 
+/** How many processes git writes a copy's files with. The copy is the largest cost of a
+    short proof after the test itself; git uses one process below 100 files, and a git
+    older than 2.32 always. */
+const CHECKOUT_WORKERS = 4;
+
 /** Makes the empty folder `scratch` a git repository checked out at `parent`: its own
     `.git` (no hooks; the repository's objects borrowed, nothing copied), HEAD detached at
     `parent` and an index matching the files, so a test that runs git there (`git
@@ -538,6 +543,8 @@ const checkoutBase = (top, scratch, parent) => {
 		[
 			"-c",
 			"core.longpaths=true",
+			"-c",
+			`checkout.workers=${CHECKOUT_WORKERS}`,
 			`--work-tree=${scratch}`,
 			"checkout-index",
 			"-a",
