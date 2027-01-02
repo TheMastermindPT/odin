@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
 	detectRunners,
 	readTestDir,
+	runnerFor,
 	runnerTail,
 } from "../skills/_shared/runners.mjs";
 
@@ -416,6 +417,118 @@ describe("runnerTail for a Playwright config of another name (odin#68)", () => {
 				],
 			},
 		]);
+	});
+});
+
+describe("runnerTail for a second Vitest config (odin#134)", () => {
+	const UNIT = 'export default { test: { include: ["src/**/*.test.ts"] } };\n';
+	const MORE =
+		'export default { test: { include: ["tests/**/*.{test,spec}.?(c|m)[jt]s?(x)"] } };\n';
+	const FILE = "tests/more/a.test.ts";
+	/** What the tail for FILE says with `configs` beside the package.json of `folder`. */
+	const told = (configs, folder = "") => {
+		const files = {
+			"node_modules/vitest/vitest.mjs": "",
+			"package.json": "{}",
+		};
+		const root = folderWith(
+			Object.fromEntries(
+				Object.entries({ ...files, ...configs }).map(([path, text]) => [
+					folder + path,
+					text,
+				]),
+			),
+		);
+		const path = folder + FILE;
+		const { tail, note } = runnerTail(root, [path]);
+		const at = tail.indexOf("--config");
+		const config = at === -1 ? undefined : tail[at + 1];
+		expect(runnerFor(root, path).config).toBe(config);
+		return { config, note };
+	};
+	const NONE = { config: undefined, note: undefined };
+
+	it.each(["", "web/"])(
+		"the one other config that includes the test is passed after `run` (folder %j)",
+		(folder) => {
+			const configs = {
+				"vitest.config.ts": UNIT,
+				"vitest.more.config.ts": MORE,
+				"vitest.config.e2e.ts": UNIT,
+			};
+			expect(told(configs, folder)).toEqual({
+				config: "vitest.more.config.ts",
+				note: undefined,
+			});
+		},
+	);
+
+	it("the config stands between `run` and the other arguments", () => {
+		const root = folderWith({
+			"node_modules/vitest/vitest.mjs": "",
+			"vitest.config.ts": UNIT,
+			"vitest.more.config.ts": MORE,
+		});
+		expect(runnerTail(root, [FILE]).tail.slice(-6)).toEqual([
+			"run",
+			"--config",
+			"vitest.more.config.ts",
+			...VITEST_ARGS.slice(1),
+		]);
+		expect(runnerTail(root, [FILE, "src/b.test.ts"])).toEqual({
+			why: "tests for more than one Vitest config: vitest.more.config.ts, the default one",
+		});
+	});
+
+	const EXCLUDES = (list) =>
+		`export default { test: { exclude: [${list}] } }; // include: []\n`;
+	it.each([
+		["one config alone, whatever it says", { "vitest.config.ts": UNIT }],
+		[
+			"the default one includes it too",
+			{
+				"vitest.config.ts": "export default {};\n",
+				"vitest.more.config.ts": MORE,
+			},
+		],
+		[
+			"the other one leaves it out",
+			{
+				"vitest.config.ts": "export default make();\n",
+				"vitest.b.config.ts": UNIT,
+			},
+		],
+	])("no config is passed and nothing is said: %s", (_name, configs) => {
+		expect(told(configs)).toEqual(NONE);
+	});
+
+	it("an exclude list beside Vitest's own default takes a test out", () => {
+		const list = '...configDefaults.exclude, "tests/more/**"';
+		expect(
+			told({
+				"vite.config.js": EXCLUDES(list),
+				"vitest.more.config.ts": MORE,
+			}).config,
+		).toBe("vitest.more.config.ts");
+	});
+
+	it.each([
+		["two others include it", UNIT, { "vitest.b.config.ts": MORE }],
+		["a list built in code", "export default { test: { include: globs } };\n"],
+		["merged", "export default mergeConfig(base, { test: {} });\n"],
+		["projects", "export default { test: { projects: [] } };\n"],
+		["a spread", "export default { test: { ...base } };\n"],
+		["a glob Odin does not read", UNIT.replace("src", "!(a)")],
+	])("what cannot be told is said, never guessed: %s", (_name, text, more) => {
+		const { config, note } = told({
+			"vitest.config.ts": text,
+			"vitest.more.config.ts": MORE,
+			...more,
+		});
+		expect(config).toBeUndefined();
+		expect(note).toMatch(
+			/^which Vitest config holds tests\/more\/a\.test\.ts cannot be told .*vitest\.config\.ts.*vitest\.more\.config\.ts.*--config <file>/,
+		);
 	});
 });
 

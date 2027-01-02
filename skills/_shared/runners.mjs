@@ -25,7 +25,9 @@
 // `node_modules` when the test's project folder (its nearest package.json) shows Jest (a
 // `jest.config.*` file there, or a jest dependency) and no vitest is installed for it;
 // with vitest installed too the test is ambiguous, as above. Jest writes its `--json`
-// report to `{report}` (jest-report.mjs reads it). The runner runs from
+// report to `{report}` (jest-report.mjs reads it). Vitest gets `--config <name>` when only
+// a config it does not read by itself holds the test (vitest-configs.mjs, odin#134). The
+// runner runs from
 // the nearest folder above the tests holding a project manifest (`package.json`;
 // `pyproject.toml`, `setup.cfg`, `setup.py`, `pytest.ini`, `tox.ini`), else the repository
 // root. Every runner is found in its folder or the nearest folder above it; a folder other
@@ -43,12 +45,14 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { matchesGlob, OdinConfigError } from "./odin-config.mjs";
 import {
+	arrayAt,
 	configsIn,
 	isDefaultName,
 	isPlaywrightConfig,
 	withoutComments,
 } from "./playwright-configs.mjs";
 import { extOf, JS_CODE_EXTS } from "./source-vocab.mjs";
+import { vitestConfigFor } from "./vitest-configs.mjs";
 
 const isPython = (path) => path.toLowerCase().endsWith(".py");
 
@@ -221,41 +225,6 @@ const tailOf = (runner, { folder, exe, links }, config) => {
 
 const TEST_DIR_LITERAL =
 	/\btestDir\s*:\s*(?:'((?:\\.|[^'\\\n])*)'|"((?:\\.|[^"\\\n])*)"|`((?:\\.|[^`\\$])*)`)/g;
-
-// A string literal, or one bracket or comma, of comment-free config code.
-const ARRAY_TOKEN =
-	/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[[\]{}(),]/g;
-const OPENERS = new Set(["[", "{", "("]);
-const CLOSERS = new Set(["]", "}", ")"]);
-
-/** The array whose `[` is at `open` in `code`: `{ elements, end }`, its elements' source
-    texts and the index just past its `]`; undefined when it never closes. Brackets and
-    commas inside strings never count. */
-const arrayAt = (code, open) => {
-	const elements = [];
-	let start = open + 1;
-	for (const mark of ownMarks(code, open)) {
-		elements.push(code.slice(start, mark.index).trim());
-		if (mark[0] !== ",")
-			return { elements: elements.filter(Boolean), end: mark.index + 1 };
-		start = mark.index + 1;
-	}
-	return undefined;
-};
-
-/** The commas and closing brackets at the own depth of the array whose `[` is at
-    `open` in `code`, in order (regex matches, so each has its `index`). */
-function* ownMarks(code, open) {
-	let depth = 0;
-	const tokens = new RegExp(ARRAY_TOKEN.source, "g");
-	tokens.lastIndex = open + 1;
-	for (let m = tokens.exec(code); m; m = tokens.exec(code)) {
-		const token = m[0];
-		if (OPENERS.has(token)) depth++;
-		else if (depth > 0) depth -= CLOSERS.has(token) ? 1 : 0;
-		else if (token === "," || CLOSERS.has(token)) yield m;
-	}
-}
 
 /** Whether `values` (the literal testDirs) are one string written at every one of the
     `mentions`. */
@@ -448,7 +417,8 @@ const labelOf = ({ runner, folder, fixed, config }) => {
 const NO_CONFIG = { runners: [] };
 
 /** The runner tail of a re-proof line for tests at `paths` (from the repository root
-    `root`), as words: `{ tail }`, `{ why }` when none can be named, or `{ ambiguous,
+    `root`), as words: `{ tail, note? }` (`note` when the Vitest config to pass cannot be
+    told, placedTail), `{ why }` when none can be named, or `{ ambiguous,
     fix? }` when the runner of a test cannot be told (`fix` the advice when this kind of
     ambiguity has its own: two configs claiming it equally deep); `config` is the checked
     `.odin/config.json` (loadOdinConfig). A project in a subfolder runs from it
@@ -467,12 +437,10 @@ export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
 	if (claims.some((claim) => claim.folder !== undefined)) {
 		if (labels.length > 1)
 			return { why: `tests for more than one runner: ${labels.join(", ")}` };
-		const runner = RUNNERS[claims[0].runner];
-		return tailOf(
-			runner,
-			placeOn(root, chainFrom(claims[0].folder), runner),
-			claims[0].config,
-		);
+		const [claim] = claims;
+		const runner = RUNNERS[claim.runner];
+		const place = placeOn(root, chainFrom(claim.folder), runner);
+		return placedTail(root, paths, place, claim);
 	}
 	if (labels.length > 1)
 		return {
@@ -481,23 +449,46 @@ export const runnerTail = (root, paths, { config = NO_CONFIG } = {}) => {
 				: `tests for more than one runner: ${labels.join(", ")}`,
 		};
 	const [name] = labels;
-	return tailOf(RUNNERS[name], manifestPlace(root, paths, name));
+	const place = manifestPlace(root, paths, name);
+	return placedTail(root, paths, place, { runner: name });
+};
+
+/** The tail for the claimed `runner` at `place`, with its `config`: for vitest, the one that
+    holds the tests at `paths` when vitest would read another (vitest-configs.mjs), or a
+    `note` when that cannot be told. */
+const placedTail = (root, paths, place, { runner, config }) => {
+	if (runner !== "vitest") return tailOf(RUNNERS[runner], place, config);
+	const choices = paths.map((path) =>
+		vitestConfigFor(root, place.folder, path),
+	);
+	const configs = [...new Set(choices.map(({ config }) => config))];
+	if (configs.length > 1)
+		return {
+			why: `tests for more than one Vitest config: ${configs.map((name) => name ?? "the default one").join(", ")}`,
+		};
+	const note = choices.find(({ untold }) => untold)?.untold;
+	return {
+		...tailOf(RUNNERS.vitest, place, configs[0]),
+		...(note === undefined ? {} : { note }),
+	};
 };
 
 /** Which runner runs the one test file at `path` and from which folder (from the root,
     `""` for the root), chosen as runnerTail chooses: `{ runner, folder }`, or
-    `{ ambiguous }`, with `config`, the Playwright config's name, when it is not the
-    default one. For a plain command line, so no executable need be installed. */
+    `{ ambiguous }`, with `config`, the Playwright or Vitest config's name, when it is not
+    the default one. For a plain command line, so no executable need be installed. */
 export const runnerFor = (root, path, { config = NO_CONFIG } = {}) => {
 	const claim = claimOf(root, path, config);
 	const untold = claim.ambiguous ?? claim.none;
 	if (untold) return { ambiguous: untold };
 	const folder =
 		claim.folder ?? manifestPlace(root, [path], claim.runner).folder;
+	const named =
+		claim.runner === "vitest" ? vitestConfigFor(root, folder, path) : claim;
 	return {
 		runner: claim.runner,
 		folder,
-		...(claim.config ? { config: claim.config } : {}),
+		...(named.config ? { config: named.config } : {}),
 	};
 };
 

@@ -12,8 +12,8 @@
 // A config not named `playwright.config.*` must be passed to Playwright (`--config`);
 // isDefaultName tells which.
 //
-// Importable: withoutComments, codeOf, importsPlaywright, isPlaywrightConfig, configsIn,
-// isDefaultName.
+// Importable: withoutComments, codeOf, arrayAt, importsPlaywright, isPlaywrightConfig,
+// configsIn, isDefaultName.
 
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -44,6 +44,41 @@ export const withoutComments = (source) =>
 	source.replace(COMMENT_OR_LITERAL, (whole, comment) =>
 		comment ? " " : whole,
 	);
+
+// A string literal, or one bracket or comma, of comment-free config code.
+const ARRAY_TOKEN =
+	/'(?:\\.|[^'\\\n])*'|"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|[[\]{}(),]/g;
+const OPENERS = new Set(["[", "{", "("]);
+const CLOSERS = new Set(["]", "}", ")"]);
+
+/** The array or object whose bracket is at `open` in `code`: `{ elements, end }`, its
+    elements' source texts and the index just past its end; undefined when it never closes.
+    Brackets and commas inside strings never count. */
+export const arrayAt = (code, open) => {
+	const elements = [];
+	let start = open + 1;
+	for (const mark of ownMarks(code, open)) {
+		elements.push(code.slice(start, mark.index).trim());
+		if (mark[0] !== ",")
+			return { elements: elements.filter(Boolean), end: mark.index + 1 };
+		start = mark.index + 1;
+	}
+	return undefined;
+};
+
+/** The commas and closing brackets at the own depth of the array whose `[` is at
+    `open` in `code`, in order (regex matches, so each has its `index`). */
+function* ownMarks(code, open) {
+	let depth = 0;
+	const tokens = new RegExp(ARRAY_TOKEN.source, "g");
+	tokens.lastIndex = open + 1;
+	for (let m = tokens.exec(code); m; m = tokens.exec(code)) {
+		const token = m[0];
+		if (OPENERS.has(token)) depth++;
+		else if (depth > 0) depth -= CLOSERS.has(token) ? 1 : 0;
+		else if (token === "," || CLOSERS.has(token)) yield m;
+	}
+}
 
 /** `source` with its comments blanked and each string or template literal replaced by
     `\0<n>\0`: `{ code, strings }`, `strings[n]` the text of a quoted string, null for a

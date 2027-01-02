@@ -126,6 +126,11 @@
 // it; only a report that says the run is broken wins over it. Otherwise the run line is
 // the exit code's.
 //
+// Outside a Python run, a test file the report holds no test of (another config holds it,
+// odin#134) prints `diagnostic: the runner collected no test in <file>; ...`, which is also
+// the reason of its `not-found` tests, and a call that names no test and whose report is
+// empty reads `result: no-tests`, whatever the exit code.
+//
 // A red that rests only on tests the slice left unchanged (reprove-unchanged.mjs) keeps its
 // run line, with a `diagnostic: unchanged since the base, ...` line naming them, and the
 // result's `unchangedRed` lists them: `odin reprove-red` then reads it as uncertain, unless
@@ -212,7 +217,10 @@ import {
 	bucketOf,
 	fileUnshown,
 	fromRunRoot,
+	isEmptyRun,
 	parseJunit,
+	reportPaths,
+	uncollectedIn,
 } from "./reprove-junit.mjs";
 import { otherRunners, runLanguage } from "./reprove-language.mjs";
 import {
@@ -800,7 +808,7 @@ const namedResults = (
 	reportFile,
 	report,
 	named,
-	{ broken, importRed, redFiles },
+	{ broken, importRed, redFiles, uncollected },
 ) => {
 	if (!report.records) {
 		const conftest = importRed?.conftest;
@@ -817,13 +825,14 @@ const namedResults = (
 	return {
 		report: reportFile,
 		tests: named.map((test) => {
-			const { bucket: found, reason } = bucketOf(records, test);
+			const { bucket: found, reason: own } = bucketOf(records, test);
 			const bucket = shownBucket(found, {
 				broken,
 				importRed,
 				stopped,
 				redLoad: inRedFile(redFiles, test),
 			});
+			const reason = bucket === "not-found" ? uncollected.get(test.path) : own;
 			return reason === undefined
 				? { id: test.id, bucket }
 				: { id: test.id, bucket, reason };
@@ -950,15 +959,17 @@ const reportBroken = (report, named) => {
 };
 
 /** The run line when the guard gave none: a report that says the run is broken
-    (reportBroken), a whole run (no named test) with a load that is not the slice's
-    import red (`failed-to-load`, odin#1: only outside a Python run, an import red
-    beside it never saving it), an import red (`loads.red`, Python's or JS's), else the
+    (reportBroken), a whole run (no named
+    test) with a load that is not the slice's import red (`failed-to-load`, odin#1: only
+    outside a Python run, an import red beside it never saving it), an import red
+    (`loads.red`, Python's or JS's), one whose report holds no test (isEmptyRun), else the
     exit code's. */
 const reportRunLine = (run, report, loads) => {
 	const broken = reportBroken(report, run.named);
 	if (broken) return `${BROKEN_RUN}${broken}`;
 	if (loads.notRed && run.named.length === 0) return "result: failed-to-load";
 	if (loads.red) return "result: red (import)";
+	if (isEmptyRun(run, report)) return "result: no-tests";
 	const trees = () => treesOf(run.cwd, run.base, run.commit);
 	const stop = () => pytestStop(run, loads.lines, trees);
 	return codeRunLine(run.code, { ...run, report, stop });
@@ -1009,9 +1020,14 @@ const runOutcome = (run) => {
 const judgedOutcome = (run, report, loads) => {
 	const runLine = run.verdict ?? reportRunLine(run, report, loads);
 	const broken = runLine.startsWith(BROKEN_RUN);
+	const uncollected = uncollectedIn(run, report);
 	const read =
 		run.named.length > 0
-			? namedResults(run.reportFile, report, run.named, { broken, ...loads })
+			? namedResults(run.reportFile, report, run.named, {
+					broken,
+					uncollected,
+					...loads,
+				})
 			: { report: undefined, tests: [] };
 	const results = { ...read, tests: withSplits(run, report, read.tests) };
 	const children = run.diagnostics ?? [];
@@ -1023,6 +1039,7 @@ const judgedOutcome = (run, report, loads) => {
 		// A pin is never re-proved red: its own `pin:` line says where a red came from.
 		diagnostics: [
 			...(run.expect === "green" ? [] : redElsewhere(results.tests, runLine)),
+			...[...uncollected.values()].map((why) => `diagnostic: ${why}`),
 			...unchangedLine(old),
 			...children,
 		],
@@ -1369,14 +1386,12 @@ const casesIn = ({ named }, { records = [] }, wanted) =>
 /** The slice's test files in a run that names no test, as `[path, why]`: why its report
     does not show the file passing (fileUnshown), or null. None when the report cannot be
     read, which `unread` says. */
-const filesIn = ({ named, selected, runDir, scratch }, { records }) =>
-	named.length > 0 || records === undefined
+const filesIn = (run, { records }) =>
+	run.named.length > 0 || records === undefined
 		? []
-		: selected.map((path) => {
-				const at = resolve(runDir, path);
-				const top = relative(scratch, at).replace(/\\/g, "/");
-				const paths = [path, top, at.replace(/\\/g, "/")];
-				return [top, fileUnshown(records, paths) ?? null];
+		: run.selected.map((path) => {
+				const paths = reportPaths(run, path);
+				return [paths[1], fileUnshown(records, paths) ?? null];
 			});
 
 /** The commit side of a red re-proof: the same command, as often, in a scratch copy of the

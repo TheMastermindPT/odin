@@ -296,9 +296,10 @@ const afterLines = (ctx, { tracked, state }) => {
 // ---- rerun ----
 
 const RERUN = {
-	vitest: (path, test) => [
+	vitest: (path, test, config) => [
 		"vitest",
 		"run",
+		...(config === undefined ? [] : ["--config", config]),
 		path,
 		...(test === undefined ? [] : ["-t", titlePattern(test)]),
 	],

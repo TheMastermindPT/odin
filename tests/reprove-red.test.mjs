@@ -722,8 +722,10 @@ second line</failure>
 				"test-result: failed-to-load tests/load.test.mjs::never runs",
 				"reason: tests/load.test.mjs::never runs: Cannot find module '../src/missing.mjs' imported from x",
 				"test-result: not-found tests/b.test.mjs::passes",
+				"reason: tests/b.test.mjs::passes: the runner collected no test in tests/b.test.mjs; if another config holds it, pass --config <file>",
 				"load-error: tests/load.test.mjs: Cannot find module '../src/missing.mjs' imported from x (path escapes the repository: ../src/missing.mjs)",
 				"diagnostic: result: red is the whole run's; these named tests passed or were skipped, so they are not re-proved red: tests/a.test.mjs::grp > passes, tests/a.test.mjs::passes, tests/a.test.mjs::skipped one",
+				"diagnostic: the runner collected no test in tests/b.test.mjs; if another config holds it, pass --config <file>",
 				"result: red",
 			]);
 

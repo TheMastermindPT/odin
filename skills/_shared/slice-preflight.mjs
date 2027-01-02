@@ -486,8 +486,8 @@ const AMBIGUOUS_FIX =
 /** reprove-red.mjs calls for `behaviors`' tests, each `lead` words first, on each named
     red revision or else on the slice's base, so a slice of several commits re-proves all
     of them; each ends in its runner (runners.mjs), else one `runner` diagnostic per
-    reason says why, and one names a test whose app the line does not build
-    (app-start.mjs): `{ reprove, runner }`, without the `reprove: ` / `diagnostic: `
+    reason says why, one names a test whose Vitest config cannot be told, and one a test
+    whose app the line does not build (app-start.mjs): `{ reprove, runner }`, without the `reprove: ` / `diagnostic: `
     prefixes, `reprove` a map of each line to the ids of the behaviors it proves (none for
     a test with no `id`). Each line is quoted for a POSIX shell (shell-word.mjs), so a
     title with spaces stays one word. `repo` is the repository root and its checked
@@ -511,6 +511,7 @@ const reprovePlan = (
 			why,
 			ambiguous,
 			fix = AMBIGUOUS_FIX,
+			note: configNote,
 		} = runnerTail(root, paths, { config });
 		const line = shellLine([...lead, ...words, ...tail]);
 		const ids = reprove.get(line) ?? new Set();
@@ -520,6 +521,7 @@ const reprovePlan = (
 				`reprove lines need a runner: append -- <runner> with {report} and {tests} (${why})`,
 			);
 		if (ambiguous) whys.add(`runner ambiguous: ${ambiguous}; ${fix}`);
+		if (configNote) whys.add(configNote);
 		if (tail.length > 0)
 			for (const note of appStartNotes({ root, config }, paths, tail))
 				whys.add(note);
