@@ -53,6 +53,7 @@ After the trace and before Developer Context, list the states the brief's inputs
    - a file or record: present, absent, empty, unreadable, dangling link, malformed;
    - each value of an enum or union the data model or a helper can return;
    - multiplicity: 0, 1, many;
+   - order, only where two or more independent actors (user, worker, timer, request) change one state: an answer that comes late, twice, or after the next action; a message or flag that outlives its cause;
    - platform or environment conventions this repository already handles in sibling modules (line endings, path normalization, timezones or locales, monorepo sub-packages).
 
    A state with no citation is not listed.
