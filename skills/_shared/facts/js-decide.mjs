@@ -149,10 +149,10 @@ export const doubtJs = (facts, path, source) => {
 };
 
 /** testFrame's answer (test-ranges.mjs) for a test the facts hold: its `copies`, the
-    callees `around` it, and `unseen`. */
+    callees `around` it, the constants its tables name (`rows`), and `unseen`. */
 export const jsFrame = (facts, path, source, title) => {
 	const got = facts.factsOf(path, source);
 	const same = got.status === "ok" ? titledTests(got.file, title) : [];
-	const [{ around, unseen } = { around: "" }] = same;
-	return { copies: same.length, around, unseen };
+	const [{ around, rows, unseen } = { around: "" }] = same;
+	return { copies: same.length, around, rows, unseen };
 };

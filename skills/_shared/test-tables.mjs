@@ -1,12 +1,14 @@
 // test-tables.mjs: whether the table a test is run over is written out where it stands.
 // A name in it (a variable, a spread, a call) holds rows the test's own text does not show,
-// so a reader comparing that text cannot tell whether they changed (changed-tests.mjs).
-// When in doubt a table is not literal.
+// so a reader comparing that text cannot tell whether they changed (changed-tests.mjs),
+// unless the parser finds all of them in the same file (facts/js-rows.mjs, odin_facts.py
+// Rows). When in doubt a table is not literal.
 //
 // Importable (pure): IN_TABLE, IN_BLOCK, isLiteralJsTable, isLiteralPythonMarks.
 
 /** Why a test's text does not show all it runs over. */
-export const IN_TABLE = "its table is not written out in place";
+export const IN_TABLE =
+	"its table is not written out in place, nor in plain constants of its file";
 export const IN_BLOCK = "it is made inside a loop or another block";
 
 // A string or comment, whose words name nothing; a template literal only without a `${`.

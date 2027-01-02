@@ -12,8 +12,9 @@
 //   - A title is a whole string or template literal, as written between its quotes; the
 //     `${…}` parts of a template are kept (`filled` is the title with each as `${x}`).
 //     Any other first argument is a test whose title is not written out.
-//   - `around` is the callee of every describe or test around it, and `unseen` why neither
-//     it nor the test's text shows all it runs over (test-tables.mjs). `groups` holds the
+//   - `around` is the callee of every describe or test around it, `rows` the text of the
+//     constants its tables name (js-rows.mjs), and `unseen` why neither they nor the
+//     test's text show all it runs over (test-tables.mjs). `groups` holds the
 //     titles of the describes around it, outermost first (null for one not written out),
 //     or is null when it stands in a function that no describe or test takes directly, which
 //     anything may call.
@@ -32,6 +33,7 @@ import { skipOfName, strongest } from "../js-test-names.mjs";
 import { IN_BLOCK, IN_TABLE, isLiteralJsTable } from "../test-tables.mjs";
 import { isWrittenTitle } from "../test-titles.mjs";
 import { holds, readCalls } from "./js-calls.mjs";
+import { rowsReader } from "./js-rows.mjs";
 
 /** The innermost of `scopes` around `node`, or undefined: the file. */
 const scopeOf = (node, scopes) =>
@@ -66,16 +68,19 @@ const skipOf = (calls, marks) => {
 	};
 };
 
-/** Why the text of the test and of what is around it (`calls`) does not show all it runs
-    over, or undefined. */
-const unseenOf = (calls, test, { tables, blocks, textOf }) => {
-	const isOpen = ({ parts, maker }) =>
-		/^(?:each|for)$/.test(parts.at(-1)) &&
-		tables
-			.filter((t) => t.end === maker?.end && t.start >= maker.callee.end)
-			.some((t) => !isLiteralJsTable(textOf(t.start, t.end)));
-	if (calls.some(isOpen)) return IN_TABLE;
-	return blocks.has(test.start) ? IN_BLOCK : undefined;
+/** What the text of the test and of what is around it (`calls`) does not show: `rows`, the
+    constants its tables name (js-rows.mjs, "" for none), and `unseen`, why even they do not
+    show all it runs over, or undefined. */
+const unseenOf = (calls, test, { tables, blocks, rowsOf, textOf }) => {
+	const open = calls
+		.filter(({ parts }) => /^(?:each|for)$/.test(parts.at(-1)))
+		.flatMap(({ maker }) =>
+			tables.filter((t) => t.end === maker?.end && t.start >= maker.callee.end),
+		)
+		.filter((t) => !isLiteralJsTable(textOf(t.start, t.end)));
+	const rows = open.length > 0 ? rowsOf(open) : "";
+	if (rows === null) return { rows: "", unseen: IN_TABLE };
+	return { rows, unseen: blocks.has(test.start) ? IN_BLOCK : undefined };
 };
 
 const NOT_WRITTEN = { raw: null };
@@ -107,7 +112,7 @@ const testOf = (test, { scopes, annotations, ...ctx }) => {
 		groups: ctx.hidden.has(test.start)
 			? null
 			: outer.map(({ title }) => title?.raw ?? null),
-		unseen: unseenOf(calls, test, ctx),
+		...unseenOf(calls, test, ctx),
 		...(strange ? { unknown: strange } : {}),
 		...(doubt ? { doubt } : {}),
 	};
@@ -194,7 +199,7 @@ const byRule = (hits) => {
 
 /** The facts of the file holding `text`, from ast-grep's `hits` in it: `{ status: "ok",
     tests, calls, describes, comments, code }`: each test `{ title (as written, null when not
-    written out), quote, filled, lines, text, skipped, gated?, around, unseen, unknown?,
+    written out), quote, filled, lines, text, skipped, gated?, around, rows, unseen, unknown?,
     doubt? }` in source order, `unknown` its own name with a part Odin does not know and
     `doubt` a name around it with one, or a skip it cannot tell; the titles of the describes; the comments' texts; and the text without
     them. Or `{ status: "unsure", why }`. */
@@ -233,6 +238,13 @@ export const fileFacts = (text, hits) => {
 		tables: of("table"),
 		blocks: startsOf(of("block")),
 		hidden: startsOf(of("hidden")),
+		rowsOf: rowsReader({
+			names: of("name"),
+			constants: of("constant"),
+			tables: of("table"),
+			textOf,
+			code: codeOf(0, code.length),
+		}),
 		textOf,
 		lineOf: (at) => textOf(0, at).split("\n").length,
 	};
